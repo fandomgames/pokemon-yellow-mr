@@ -1,0 +1,152 @@
+using UnityEngine;
+using UnityEngine.XR;
+using PokemonYellowMR.Emulator;
+using PokemonYellowMR.MR;
+
+namespace PokemonYellowMR.Inputs
+{
+    /// <summary>
+    /// Right Touch controller plays the game:
+    ///   thumbstick -> D-pad | trigger -> A | A button -> B |
+    ///   stick click -> Start | grip -> Select.
+    /// B held + thumbstick is reserved (D-pad swallowed). While the right
+    /// hand holds the cartridge or window: thumbstick up/down scales it
+    /// (up opens the cartridge into the window, down shrinks it back),
+    /// thumbstick left/right turns it.
+    /// Keyboard mirror (arrows/Z/X/Enter/Shift) for fallback, R recenters
+    /// the window in front of the headset.
+    /// </summary>
+    public class ControllerInput : MonoBehaviour
+    {
+        const float StickDeadzone = 0.5f;
+
+        EmulatorRunner _runner;
+        CartridgeWindow _window;
+        readonly bool[] _gb = new bool[8];
+
+        public void Initialize(EmulatorRunner runner, CartridgeWindow window)
+        {
+            _runner = runner;
+            _window = window;
+        }
+
+        void Update()
+        {
+            // Lost-window recovery, always available (even while paused).
+            if (UnityEngine.Input.GetKeyDown(KeyCode.R))
+            {
+                if (_window != null && Camera.main != null)
+                    _window.PlaceInFrontOf(Camera.main.transform);
+            }
+
+            IEmulatorCore core = _runner != null ? _runner.Core : null;
+            bool active = core != null && _runner.State == EmulatorRunner.BootState.Running
+                          && !_runner.Paused;
+            if (!active)
+            {
+                ReleaseAll();
+                return;
+            }
+
+            InputDevice dev = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            bool haveDev = dev.isValid;
+
+            Vector2 stick = Vector2.zero;
+            bool trig = false, aBtn = false, click = false, grip = false, bBtn = false;
+            if (haveDev)
+            {
+                Vector2 ax;
+                if (dev.TryGetFeatureValue(CommonUsages.primary2DAxis, out ax))
+                    stick = ax;
+                bool tb;
+                float ta;
+                if (dev.TryGetFeatureValue(CommonUsages.triggerButton, out tb))
+                    trig = tb;
+                else if (dev.TryGetFeatureValue(CommonUsages.trigger, out ta))
+                    trig = ta > 0.5f;
+                bool pb;
+                if (dev.TryGetFeatureValue(CommonUsages.primaryButton, out pb))
+                    aBtn = pb;
+                bool ck;
+                if (dev.TryGetFeatureValue(CommonUsages.primary2DAxisClick, out ck))
+                    click = ck;
+                bool gb;
+                float ga;
+                if (dev.TryGetFeatureValue(CommonUsages.gripButton, out gb))
+                    grip = gb;
+                else if (dev.TryGetFeatureValue(CommonUsages.grip, out ga))
+                    grip = ga > 0.5f;
+                bool sb;
+                if (dev.TryGetFeatureValue(CommonUsages.secondaryButton, out sb))
+                    bBtn = sb;
+            }
+
+            // Keyboard mirror.
+            bool kUp = UnityEngine.Input.GetKey(KeyCode.UpArrow);
+            bool kDown = UnityEngine.Input.GetKey(KeyCode.DownArrow);
+            bool kLeft = UnityEngine.Input.GetKey(KeyCode.LeftArrow);
+            bool kRight = UnityEngine.Input.GetKey(KeyCode.RightArrow);
+            bool kA = UnityEngine.Input.GetKey(KeyCode.Z);
+            bool kB = UnityEngine.Input.GetKey(KeyCode.X);
+            bool kStart = UnityEngine.Input.GetKey(KeyCode.Return) ||
+                          UnityEngine.Input.GetKey(KeyCode.KeypadEnter);
+            bool kSelect = UnityEngine.Input.GetKey(KeyCode.RightShift) ||
+                           UnityEngine.Input.GetKey(KeyCode.LeftShift);
+
+            // Held in either form: the stick scales instead of D-pads —
+            // push up to open the cartridge into the window.
+            bool resizing = _window != null && _window.IsHeldByRight;
+            if (resizing)
+            {
+                _window.AdjustScale(stick.y * Time.unscaledDeltaTime);
+                _window.RotateYaw(-stick.x * CartridgeWindow.StickTurnRate * Time.unscaledDeltaTime);
+                Set(GBButton.Up, false);
+                Set(GBButton.Down, false);
+                Set(GBButton.Left, false);
+                Set(GBButton.Right, false);
+            }
+            else if (bBtn)
+            {
+                // Reserved combo: swallow the D-pad for now.
+                Set(GBButton.Up, false);
+                Set(GBButton.Down, false);
+                Set(GBButton.Left, false);
+                Set(GBButton.Right, false);
+            }
+            else
+            {
+                Set(GBButton.Up, stick.y > StickDeadzone || kUp);
+                Set(GBButton.Down, stick.y < -StickDeadzone || kDown);
+                Set(GBButton.Left, stick.x < -StickDeadzone || kLeft);
+                Set(GBButton.Right, stick.x > StickDeadzone || kRight);
+            }
+
+            Set(GBButton.A, trig || kA);
+            Set(GBButton.B, aBtn || kB);
+            Set(GBButton.Start, click || kStart);
+            Set(GBButton.Select, grip || kSelect);
+        }
+
+        void Set(GBButton b, bool pressed)
+        {
+            if (_gb[(int)b] == pressed)
+                return;
+            _gb[(int)b] = pressed;
+            if (_runner != null && _runner.Core != null)
+                _runner.Core.SetButton(b, pressed);
+        }
+
+        void ReleaseAll()
+        {
+            for (int i = 0; i < _gb.Length; i++)
+            {
+                if (_gb[i])
+                {
+                    _gb[i] = false;
+                    if (_runner != null && _runner.Core != null)
+                        _runner.Core.SetButton((GBButton)i, false);
+                }
+            }
+        }
+    }
+}

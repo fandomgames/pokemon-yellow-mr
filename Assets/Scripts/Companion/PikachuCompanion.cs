@@ -1,0 +1,734 @@
+using UnityEngine;
+using PokemonYellowMR.Emulator;
+using PokemonYellowMR.Inputs;
+using PokemonYellowMR.Map;
+using PokemonYellowMR.MR;
+
+namespace PokemonYellowMR.Companion
+{
+    /// <summary>
+    /// Desk Pikachu: a mirror with a body. Pops out of the window when the
+    /// real Pikachu follows in-game (bridge FOLLOWING bit), mirrors its
+    /// happiness/mood/level/HP through expressions and movement, and jumps
+    /// back through the window when following stops. He is not the game:
+    /// he can't battle, can't be controlled, never pauses it, never writes
+    /// to memory, never touches the save.
+    ///
+    /// Honest limitations (no room mesh in this phase): there is NO surface
+    /// detection. He pops out onto the floor (y=0, matching the FloorLevel
+    /// grid) in front of the window; the player pinch-drags him to a desk
+    /// or palm where he stays put (zero-G hold). Thrown, he falls to the
+    /// floor plane and runs back. Arms-crossed is approximated by a hunch +
+    /// turn-away (voxel limbs don't articulate).
+    /// </summary>
+    public class PikachuCompanion : MonoBehaviour
+    {
+        enum Mode { Hidden, PoppingOut, Out, Held, Thrown, Returning }
+
+        const float GrabRadius = 0.14f;
+        const float FarRayM = 10f;
+        const float WalkSpeed = 0.25f;
+        const float RunSpeed = 0.8f;
+        const float WanderRadius = 0.8f;
+        const float HoldToReturnTime = 0.9f;
+        const float HoldStillRadius = 0.03f;
+        const float ThrowMinSpeed = 1.2f;
+        const float Gravity = 9.8f;
+
+        PikachuBridge _bridge;
+        CartridgeWindow _window;
+        MapMode _map;
+        bool _wasOnMap;
+        GameObject _blob;
+
+        GameObject _body;
+        Collider _bodyCollider;
+        GameObject _iconA; // hearts / bolt / sweat (expression)
+        GameObject _iconB; // second heart (Love only)
+        GameObject[] _sparkles = new GameObject[3];
+        Material _heartMat;
+        Material _boltMat;
+        Material _sweatMat;
+        Material _sparkleMat;
+
+        Mode _mode = Mode.Hidden;
+        Vector3 _anchor;          // home spot (floor in front of window)
+        Vector3 _walkTarget;
+        float _walkIdleT;
+        bool _hasWalkTarget;
+        float _animT;
+        float _popT;
+        Vector3 _popFrom;
+        Vector3 _popTo;
+        float _celebrateT;
+
+        // Hold state (one hand at a time).
+        PinchInput.HandState _heldBy;
+        Vector3 _holdOffset;
+        Vector3 _holdStillAt;
+        float _holdStillT;
+        Vector3 _throwVel;
+        Vector3 _lastPinchPoint;
+        // Thrown state.
+        Vector3 _fallVel;
+        bool _bounced;
+
+        PikachuBridge.Expression _expression = PikachuBridge.Expression.Neutral;
+
+        public bool IsOut => _mode != Mode.Hidden;
+        public string DebugState => _mode.ToString() + "/" + _expression;
+
+        public void BindMap(MapMode map)
+        {
+            _map = map;
+        }
+
+        public void Initialize(EmulatorRunner runner, PikachuBridge bridge, CartridgeWindow window)
+        {
+            _bridge = bridge;
+            _window = window;
+            _body = PikachuModel.Build();
+            _body.transform.SetParent(transform, false);
+            _bodyCollider = _body.GetComponent<Collider>();
+            _body.layer = 0; // default layer: window raycasts (layer 8) ignore him
+
+            _heartMat = IconMaterial(PikachuIcons.Heart());
+            _boltMat = IconMaterial(PikachuIcons.AngryBolt());
+            _sweatMat = IconMaterial(PikachuIcons.Sweat());
+            _sparkleMat = IconMaterial(PikachuIcons.Sparkle());
+            _iconA = MakeIcon("IconA", 0.07f);
+            _iconB = MakeIcon("IconB", 0.055f);
+            for (int i = 0; i < _sparkles.Length; i++)
+            {
+                _sparkles[i] = MakeIcon("Sparkle" + i, 0.05f);
+                SetIcon(_sparkles[i], _sparkleMat, false);
+            }
+            SetIcon(_iconA, _heartMat, false);
+            SetIcon(_iconB, _heartMat, false);
+
+            if (_bridge != null)
+                _bridge.OnLevelUp += HandleLevelUp;
+
+            _blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _blob.name = "Blob";
+            _blob.transform.SetParent(transform, false);
+            _blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            _blob.transform.localScale = new Vector3(0.30f, 0.30f, 1f);
+            Object.Destroy(_blob.GetComponent<Collider>());
+            var blobMat = new Material(Shader.Find("Unlit/Transparent"));
+            blobMat.mainTexture = MapMode.BlobTexture();
+            blobMat.color = new Color(0f, 0f, 0f, 0.38f);
+            _blob.GetComponent<MeshRenderer>().material = blobMat;
+
+            gameObject.SetActive(false);
+            Debug.Log("[PikachuCompanion] built (voxel body + icons), hidden.");
+        }
+
+        static Material IconMaterial(Texture2D tex)
+        {
+            var m = new Material(Shader.Find("Unlit/Transparent"));
+            m.mainTexture = tex;
+            return m;
+        }
+
+        GameObject MakeIcon(string name, float size)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            go.name = name;
+            go.transform.SetParent(transform, false);
+            go.transform.localScale = new Vector3(size, size, 1f);
+            Destroy(go.GetComponent<Collider>());
+            return go;
+        }
+
+        static void SetIcon(GameObject icon, Material mat, bool visible)
+        {
+            icon.GetComponent<MeshRenderer>().material = mat;
+            icon.SetActive(visible);
+        }
+
+        void HandleLevelUp(int level)
+        {
+            if (_mode == Mode.Out || _mode == Mode.Held)
+            {
+                _celebrateT = 1.6f;
+                Debug.Log($"[PikachuCompanion] celebrating level {level}");
+            }
+        }
+
+        void Update()
+        {
+            _animT += Time.unscaledDeltaTime;
+            if (_bridge == null || PinchInput.I == null)
+                return;
+
+            PikachuBridge.Snapshot s = _bridge.Current;
+            // Phase 5: companion on/off (default on). Off = he stays hidden;
+            // if out when switched off, he returns through the window.
+            bool windowOk = _window != null && _window.IsWindow;
+            bool mapOk = _map != null && _map.IsActive;
+            bool shouldBeOut = PokemonYellowMR.MR.AppSettings.CompanionEnabled &&
+                               s.readable && s.slot1IsPikachu && s.following &&
+                               (windowOk || mapOk);
+
+            if (shouldBeOut && _mode == Mode.Hidden)
+                PopOut();
+            else if (!shouldBeOut && _mode != Mode.Hidden && _mode != Mode.Returning)
+            {
+                // Unreadable alone must NOT recall him (neutral idle instead:
+                // we don't KNOW he stopped following).
+                bool lostFollowing = s.readable && s.slot1IsPikachu && !s.following;
+                bool lostSlot = s.readable && !s.slot1IsPikachu;
+                bool windowGone = !windowOk && !mapOk;
+                bool switchedOff = !PokemonYellowMR.MR.AppSettings.CompanionEnabled;
+                if (lostFollowing || lostSlot || windowGone || switchedOff)
+                    ReturnToWindow();
+            }
+
+            if (s.readable && s.slot1IsPikachu)
+                _expression = s.expression;
+            else if (!s.readable && _mode != Mode.Hidden)
+                _expression = PikachuBridge.Expression.Neutral;
+
+            switch (_mode)
+            {
+                case Mode.PoppingOut: UpdatePopOut(); break;
+                case Mode.Out: UpdateOut(s); break;
+                case Mode.Held: UpdateHeld(); break;
+                case Mode.Thrown: UpdateThrown(); break;
+                case Mode.Returning: UpdateReturn(); break;
+            }
+
+            if (_mode != Mode.Hidden && _mode != Mode.Returning)
+            {
+                HandleGrab(PinchInput.I.Left);
+                HandleGrab(PinchInput.I.Right);
+            }
+
+            UpdateIcons();
+            if (_celebrateT > 0f)
+                UpdateCelebrate();
+        }
+
+        // ---------- transit ----------
+
+        Vector3 WindowScreenPos()
+        {
+            if (_window == null)
+                return transform.position;
+            Transform screen = _window.transform.Find("Window/Screen");
+            if (screen != null)
+                return screen.position;
+            return _window.transform.position;
+        }
+
+        Vector3 FloorSpotInFront()
+        {
+            Vector3 base_ = _window != null ? _window.transform.position : transform.position;
+            Vector3 fwd = _window != null ? _window.transform.forward : Vector3.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f)
+                fwd = Vector3.forward;
+            fwd.Normalize();
+            return new Vector3(base_.x + fwd.x * 0.45f, 0f, base_.z + fwd.z * 0.45f);
+        }
+
+        void PopOut()
+        {
+            gameObject.SetActive(true);
+            _mode = Mode.PoppingOut;
+            _popT = 0f;
+            _popFrom = WindowScreenPos();
+            _popTo = (_map != null && _map.IsActive) ? _map.TrailWorldPos() : FloorSpotInFront();
+            _anchor = new Vector3(_popTo.x, 0f, _popTo.z);
+            _hasWalkTarget = false;
+            _expression = PikachuBridge.Expression.Neutral;
+            Debug.Log("[PikachuCompanion] popping out to " + _popTo);
+        }
+
+        void UpdatePopOut()
+        {
+            _popT += Time.unscaledDeltaTime / 0.9f;
+            float t = Mathf.Clamp01(_popT);
+            float e = 1f - (1f - t) * (1f - t); // ease-out
+            Vector3 p = Vector3.Lerp(_popFrom, _popTo, e);
+            p.y += Mathf.Sin(t * Mathf.PI) * 0.35f; // arc out of the screen
+            transform.position = p;
+            float sc = Mathf.Lerp(0.2f, 1f, e);
+            transform.localScale = Vector3.one * sc;
+            FaceHead();
+            if (t >= 1f)
+            {
+                _mode = Mode.Out;
+                transform.localScale = Vector3.one;
+                Debug.Log("[PikachuCompanion] out at " + _popTo);
+            }
+        }
+
+        void ReturnToWindow()
+        {
+            if (_mode == Mode.Hidden || _mode == Mode.Returning)
+                return;
+            _heldBy = null;
+            _mode = Mode.Returning;
+            _popT = 0f;
+            _popFrom = transform.position;
+            _popTo = WindowScreenPos();
+            HideIcons();
+            Debug.Log("[PikachuCompanion] returning to window");
+        }
+
+        void UpdateReturn()
+        {
+            _popT += Time.unscaledDeltaTime / 0.8f;
+            float t = Mathf.Clamp01(_popT);
+            float e = t * t; // ease-in: dives back through the screen
+            Vector3 p = Vector3.Lerp(_popFrom, _popTo, e);
+            p.y += Mathf.Sin(t * Mathf.PI) * 0.3f;
+            transform.position = p;
+            transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.15f, e);
+            if (t >= 1f)
+            {
+                _mode = Mode.Hidden;
+                transform.localScale = Vector3.one;
+                gameObject.SetActive(false);
+            }
+        }
+
+        // ---------- out & about ----------
+
+        void UpdateOut(PikachuBridge.Snapshot s)
+        {
+            if (_celebrateT > 0f)
+                return; // celebration drives the body
+            if (TryMapFollow())
+                return;
+
+            switch (_expression)
+            {
+                case PikachuBridge.Expression.Angry:
+                    // Bolt + shake + turn away. Arms-crossed approximated by
+                    // a hunch (voxel limbs don't articulate).
+                    Shake(0.012f, 30f);
+                    Hunch(0.12f);
+                    FaceAwayFromHead();
+                    _hasWalkTarget = false;
+                    break;
+                case PikachuBridge.Expression.Sad:
+                    Droop();
+                    FaceAwayFromHead();
+                    _hasWalkTarget = false;
+                    break;
+                case PikachuBridge.Expression.Worried:
+                    Sit();
+                    FaceHead();
+                    _hasWalkTarget = false;
+                    break;
+                case PikachuBridge.Expression.Happy:
+                case PikachuBridge.Expression.Joy:
+                case PikachuBridge.Expression.Love:
+                    Bounce(0.05f, 6f);
+                    Wander(RunSpeed * 0.5f);
+                    break;
+                default:
+                    IdleBob();
+                    Wander(WalkSpeed);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Phase 4: while the floor map is up, walk Red's trail on the map
+        /// at diorama scale instead of wandering the room.
+        /// </summary>
+        bool TryMapFollow()
+        {
+            bool onMap = _map != null && _map.IsActive;
+            if (!onMap)
+            {
+                if (_wasOnMap)
+                {
+                    _wasOnMap = false;
+                    transform.localScale = Vector3.one;
+                    _anchor = new Vector3(transform.position.x, 0f, transform.position.z);
+                    _hasWalkTarget = false;
+                }
+                return false;
+            }
+            _wasOnMap = true;
+            transform.localScale = Vector3.one * 0.5f;
+            Vector3 target = _map.TrailWorldPos();
+            _anchor = new Vector3(target.x, 0f, target.z);
+            Vector3 to = target - transform.position;
+            to.y = 0f;
+            if (to.magnitude < 0.05f)
+            {
+                IdleBob();
+                FaceHead();
+                return true;
+            }
+            FaceDir(to.normalized);
+            Vector3 p = Vector3.MoveTowards(transform.position, target,
+                RunSpeed * Time.unscaledDeltaTime);
+            p.y = target.y;
+            transform.position = p;
+            WalkBob();
+            return true;
+        }
+
+        void Wander(float speed)
+        {
+            // No surface detection: he only wanders on the floor plane he
+            // popped onto (or was thrown to). Placed up high (desk/palm),
+            // he idles in place instead of walking off into air.
+            bool onFloor = transform.position.y < 0.05f;
+            if (!onFloor)
+            {
+                IdleBob();
+                return;
+            }
+            if (!_hasWalkTarget)
+            {
+                if (_walkIdleT > 0f)
+                {
+                    _walkIdleT -= Time.unscaledDeltaTime;
+                    IdleBob();
+                    FaceHead();
+                    return;
+                }
+                Vector2 r = Random.insideUnitCircle * WanderRadius;
+                _walkTarget = new Vector3(_anchor.x + r.x, 0f, _anchor.y + r.y);
+                _hasWalkTarget = true;
+            }
+            Vector3 to = _walkTarget - transform.position;
+            to.y = 0f;
+            if (to.magnitude < 0.05f)
+            {
+                _hasWalkTarget = false;
+                _walkIdleT = Random.Range(1f, 3f);
+                return;
+            }
+            FaceDir(to.normalized);
+            transform.position += to.normalized * speed * Time.unscaledDeltaTime;
+            WalkBob();
+        }
+
+        void IdleBob()
+        {
+            ResetPose();
+            _body.transform.localPosition = new Vector3(0f, Mathf.Sin(_animT * 2f) * 0.006f, 0f);
+        }
+
+        void WalkBob()
+        {
+            ResetPose();
+            float w = _animT * 10f;
+            _body.transform.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(w)) * 0.02f, 0f);
+            _body.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(w) * 6f);
+        }
+
+        void Bounce(float height, float rate)
+        {
+            ResetPose();
+            _body.transform.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(_animT * rate)) * height, 0f);
+        }
+
+        void Shake(float amp, float rate)
+        {
+            ResetPose();
+            _body.transform.localPosition = new Vector3(Mathf.Sin(_animT * rate) * amp, 0f, 0f);
+        }
+
+        void Hunch(float rad)
+        {
+            _body.transform.localRotation = Quaternion.Euler(rad * Mathf.Rad2Deg, 0f, 0f);
+        }
+
+        void Droop()
+        {
+            ResetPose();
+            _body.transform.localScale = new Vector3(1f, 0.9f, 1f);
+        }
+
+        void Sit()
+        {
+            ResetPose();
+            // Sits: squash + sink. Pivot is at the feet, so sink the root.
+            _body.transform.localScale = new Vector3(1.05f, 0.75f, 1.05f);
+            _body.transform.localPosition = new Vector3(0f, -0.05f, 0f);
+            _body.transform.localRotation =
+                Quaternion.Euler(Mathf.Sin(_animT * 1.5f) * 4f, 0f, 0f); // slow rock
+        }
+
+        void ResetPose()
+        {
+            _body.transform.localPosition = Vector3.zero;
+            _body.transform.localRotation = Quaternion.identity;
+            _body.transform.localScale = Vector3.one;
+        }
+
+        void FaceHead()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+                return;
+            FaceDir(cam.transform.position - transform.position);
+        }
+
+        void FaceAwayFromHead()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+                return;
+            FaceDir(transform.position - cam.transform.position);
+        }
+
+        void FaceDir(Vector3 dir)
+        {
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-6f)
+                return;
+            Quaternion target = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            transform.rotation = Quaternion.Slerp(transform.rotation, target,
+                Mathf.Min(1f, Time.unscaledDeltaTime * 6f));
+        }
+
+        // ---------- grab / carry / throw ----------
+
+        void HandleGrab(PinchInput.HandState hand)
+        {
+            if (_heldBy == null && hand.DownThisFrame && _mode == Mode.Out)
+            {
+                if (NearBody(hand.PinchPoint, GrabRadius) || RayHitsBody(hand))
+                {
+                    _heldBy = hand;
+                    _mode = Mode.Held;
+                    _holdOffset = transform.position - hand.PinchPoint;
+                    _holdStillAt = hand.PinchPoint;
+                    _holdStillT = 0f;
+                    _throwVel = Vector3.zero;
+                    _lastPinchPoint = hand.PinchPoint;
+                    ResetPose();
+                    Debug.Log("[PikachuCompanion] grabbed");
+                }
+            }
+        }
+
+        bool NearBody(Vector3 point, float r)
+        {
+            if (_bodyCollider == null || !_bodyCollider.enabled)
+                return false;
+            return Vector3.Distance(_bodyCollider.bounds.center, point) <= r + 0.1f;
+        }
+
+        bool RayHitsBody(PinchInput.HandState hand)
+        {
+            Vector3 o, d;
+            if (_bodyCollider == null || !hand.GetRay(out o, out d))
+                return false;
+            RaycastHit hit;
+            int mask = 1 << 0; // default layer only: window (layer 8) never interferes
+            if (!Physics.Raycast(o, d, out hit, FarRayM, mask))
+                return false;
+            return hit.collider == _bodyCollider;
+        }
+
+        void UpdateHeld()
+        {
+            if (_heldBy == null)
+            {
+                _mode = Mode.Out;
+                return;
+            }
+            if (_heldBy.UpThisFrame)
+            {
+                Release();
+                return;
+            }
+            Vector3 target = _heldBy.PinchPoint + _holdOffset;
+            Vector3 delta = _heldBy.PinchPoint - _lastPinchPoint;
+            _lastPinchPoint = _heldBy.PinchPoint;
+            float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+            _throwVel = Vector3.Lerp(_throwVel, delta / dt, 0.35f);
+            transform.position = target;
+            FaceHead();
+            // Dangle: lean into motion.
+            _body.transform.localRotation = Quaternion.Euler(
+                Mathf.Clamp(-_throwVel.magnitude * 4f, -20f, 0f), 0f, 0f);
+
+            // Pinch-and-hold still = put him back through the window.
+            // (Carrying moves, so it never trips this.)
+            if (Vector3.Distance(_heldBy.PinchPoint, _holdStillAt) > HoldStillRadius)
+            {
+                _holdStillAt = _heldBy.PinchPoint;
+                _holdStillT = 0f;
+            }
+            else
+            {
+                _holdStillT += Time.unscaledDeltaTime;
+                if (_holdStillT >= HoldToReturnTime)
+                {
+                    Debug.Log("[PikachuCompanion] pinch-held: putting back");
+                    ReturnToWindow();
+                }
+            }
+        }
+
+        void Release()
+        {
+            PinchInput.HandState hand = _heldBy;
+            _heldBy = null;
+            float speed = _throwVel.magnitude;
+            if (hand != null && speed >= ThrowMinSpeed)
+            {
+                _mode = Mode.Thrown;
+                _fallVel = Vector3.ClampMagnitude(_throwVel, 4f);
+                _bounced = false;
+                Debug.Log($"[PikachuCompanion] thrown at {speed:F1} m/s");
+            }
+            else
+            {
+                // Gentle release: he stays where put (desk/palm/floor).
+                _mode = Mode.Out;
+                _anchor = new Vector3(transform.position.x, 0f, transform.position.z);
+                _hasWalkTarget = false;
+                Debug.Log("[PikachuCompanion] placed at " + transform.position);
+            }
+        }
+
+        void UpdateThrown()
+        {
+            _fallVel.y -= Gravity * Time.unscaledDeltaTime;
+            Vector3 p = transform.position + _fallVel * Time.unscaledDeltaTime;
+            // Floor plane y=0 (matches the FloorLevel grid). No room mesh in
+            // this phase, so the floor is assumed, not sensed.
+            if (p.y <= 0f)
+            {
+                p.y = 0f;
+                if (!_bounced && _fallVel.magnitude > 1f)
+                {
+                    _bounced = true;
+                    _fallVel.y = Mathf.Abs(_fallVel.y) * 0.35f;
+                    _fallVel.x *= 0.6f;
+                    _fallVel.z *= 0.6f;
+                }
+                else
+                {
+                    // Landed: runs back to his anchor by the window.
+                    transform.position = p;
+                    _mode = Mode.Out;
+                    _hasWalkTarget = false;
+                    _anchor = FloorSpotInFront();
+                    _walkTarget = _anchor;
+                    _hasWalkTarget = true;
+                    Debug.Log("[PikachuCompanion] landed, running back");
+                    return;
+                }
+            }
+            transform.position = p;
+            // Tumble while airborne, faster when thrown harder.
+            _body.transform.Rotate(Vector3.right,
+                _fallVel.magnitude * 120f * Time.unscaledDeltaTime, Space.Self);
+        }
+
+        // ---------- expressions ----------
+
+        void UpdateIcons()
+        {
+            if (_mode == Mode.Hidden)
+                return;
+            // Blob shadow pinned to the floor while grounded.
+            bool grounded = transform.position.y < 0.25f;
+            _blob.SetActive(grounded);
+            if (grounded)
+                _blob.transform.position = new Vector3(transform.position.x, 0.006f, transform.position.z);
+            Camera cam = Camera.main;
+            Quaternion face = cam != null ? cam.transform.rotation : Quaternion.identity;
+            Vector3 top = transform.position + new Vector3(0f, 0.42f, 0f);
+            float bob = Mathf.Sin(_animT * 3f) * 0.015f;
+
+            bool showA = false;
+            bool showB = false;
+            switch (_expression)
+            {
+                case PikachuBridge.Expression.Love:
+                    SetIcon(_iconA, _heartMat, true);
+                    SetIcon(_iconB, _heartMat, true);
+                    showA = showB = true;
+                    break;
+                case PikachuBridge.Expression.Joy:
+                    SetIcon(_iconA, _heartMat, true);
+                    _iconB.SetActive(false);
+                    showA = true;
+                    break;
+                case PikachuBridge.Expression.Angry:
+                    SetIcon(_iconA, _boltMat, true);
+                    _iconB.SetActive(false);
+                    showA = true;
+                    break;
+                case PikachuBridge.Expression.Worried:
+                    SetIcon(_iconA, _sweatMat, true);
+                    _iconB.SetActive(false);
+                    showA = true;
+                    break;
+                default:
+                    _iconA.SetActive(false);
+                    _iconB.SetActive(false);
+                    break;
+            }
+            if (showA)
+            {
+                _iconA.transform.rotation = face;
+                _iconA.transform.position = top + new Vector3(showB ? -0.05f : 0f, bob, 0f);
+            }
+            if (showB)
+            {
+                _iconB.transform.rotation = face;
+                _iconB.transform.position = top + new Vector3(0.05f, -bob + 0.03f, 0f);
+            }
+
+            // Sparkles only during celebration.
+            bool spark = _celebrateT > 0f;
+            for (int i = 0; i < _sparkles.Length; i++)
+            {
+                _sparkles[i].SetActive(spark);
+                if (spark)
+                {
+                    float a = _animT * 5f + i * 2.1f;
+                    _sparkles[i].transform.rotation = face;
+                    _sparkles[i].transform.position = transform.position +
+                        new Vector3(Mathf.Cos(a) * 0.18f, 0.25f + Mathf.Sin(a * 1.3f) * 0.1f,
+                            Mathf.Sin(a) * 0.18f);
+                }
+            }
+        }
+
+        void UpdateCelebrate()
+        {
+            _celebrateT -= Time.unscaledDeltaTime;
+            // Three jumps over the celebration, then back to normal.
+            float phase = 1.6f - _celebrateT;
+            int jump = Mathf.FloorToInt(phase / 0.5f);
+            float jt = (phase - jump * 0.5f) / 0.5f;
+            if (jump < 3)
+            {
+                ResetPose();
+                _body.transform.localPosition = new Vector3(0f, Mathf.Sin(jt * Mathf.PI) * 0.12f, 0f);
+            }
+            if (_celebrateT <= 0f)
+            {
+                _celebrateT = 0f;
+                for (int i = 0; i < _sparkles.Length; i++)
+                    _sparkles[i].SetActive(false);
+            }
+        }
+
+        void HideIcons()
+        {
+            _iconA.SetActive(false);
+            _iconB.SetActive(false);
+            for (int i = 0; i < _sparkles.Length; i++)
+                _sparkles[i].SetActive(false);
+        }
+    }
+}

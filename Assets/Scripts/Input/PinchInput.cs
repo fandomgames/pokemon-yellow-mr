@@ -1,0 +1,230 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR;
+using UnityEngine.XR.Hands;
+
+namespace PokemonYellowMR.Inputs
+{
+    /// <summary>
+    /// Unified pinch state for both hands. Hand tracking (XRHandSubsystem)
+    /// when a hand is tracked, otherwise the controller on that side
+    /// (trigger value = pinch strength, device pose = ray).
+    /// Pinch calibration: 8cm thumb-index = 0, 2cm = 1.
+    /// </summary>
+    public class PinchInput : MonoBehaviour
+    {
+        public static PinchInput I { get; private set; }
+
+        public HandState Left { get; private set; }
+        public HandState Right { get; private set; }
+
+        readonly List<XRHandSubsystem> _subs = new List<XRHandSubsystem>();
+
+        void Awake()
+        {
+            if (I != null && I != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            I = this;
+            Left = new HandState(true);
+            Right = new HandState(false);
+        }
+
+        void Update()
+        {
+            XRHandSubsystem sys = RunningSubsystem();
+            Left.UpdateState(sys);
+            Right.UpdateState(sys);
+        }
+
+        XRHandSubsystem RunningSubsystem()
+        {
+            _subs.Clear();
+            SubsystemManager.GetInstances(_subs);
+            foreach (var s in _subs)
+            {
+                if (s != null && s.running)
+                    return s;
+            }
+            return _subs.Count > 0 ? _subs[0] : null;
+        }
+
+        public class HandState
+        {
+            public readonly bool IsLeft;
+            public bool IsPinching;
+            public float Strength;
+            public Vector3 PinchPoint;
+            public bool DownThisFrame;
+            public bool UpThisFrame;
+            public bool TappedThisFrame;
+            public bool HasPose;
+
+            Vector3 _rayO;
+            Vector3 _rayD = Vector3.forward;
+            bool _rayValid;
+            float _downTime;
+            Vector3 _downPoint;
+
+            const float DownThreshold = 0.6f;
+            const float UpThreshold = 0.4f;
+            public const float TapMaxTime = 0.35f;
+            public const float TapMaxMove = 0.04f;
+
+            public HandState(bool isLeft)
+            {
+                IsLeft = isLeft;
+            }
+
+            public bool GetRay(out Vector3 o, out Vector3 d)
+            {
+                o = _rayO;
+                d = _rayD;
+                return _rayValid;
+            }
+
+            public void UpdateState(XRHandSubsystem sys)
+            {
+                DownThisFrame = false;
+                UpThisFrame = false;
+                TappedThisFrame = false;
+
+                float strength = 0f;
+                bool havePinch = false;
+
+                if (TryHandPinch(sys, out strength))
+                {
+                    havePinch = true;
+                }
+                else if (TryControllerPinch(out strength))
+                {
+                    havePinch = true;
+                }
+
+                if (!havePinch)
+                {
+                    strength = 0f;
+                    HasPose = false;
+                    _rayValid = false;
+                }
+
+                Strength = strength;
+
+                if (!IsPinching && strength >= DownThreshold)
+                {
+                    IsPinching = true;
+                    DownThisFrame = true;
+                    _downTime = Time.unscaledTime;
+                    _downPoint = PinchPoint;
+                }
+                else if (IsPinching && strength <= UpThreshold)
+                {
+                    IsPinching = false;
+                    UpThisFrame = true;
+                    if (Time.unscaledTime - _downTime <= TapMaxTime &&
+                        Vector3.Distance(PinchPoint, _downPoint) <= TapMaxMove)
+                    {
+                        TappedThisFrame = true;
+                    }
+                }
+            }
+
+            bool TryHandPinch(XRHandSubsystem sys, out float strength)
+            {
+                strength = 0f;
+                if (sys == null)
+                    return false;
+                try
+                {
+                    XRHand hand = IsLeft ? sys.leftHand : sys.rightHand;
+                    if (!hand.isTracked)
+                        return false;
+                    XRHandJoint index = hand.GetJoint(XRHandJointID.IndexTip);
+                    XRHandJoint thumb = hand.GetJoint(XRHandJointID.ThumbTip);
+                    Pose ip, tp;
+                    if (!index.TryGetPose(out ip) || !thumb.TryGetPose(out tp))
+                        return false;
+
+                    float dist = Vector3.Distance(ip.position, tp.position);
+                    strength = Mathf.Clamp01(1f - (dist - 0.02f) / 0.06f);
+                    PinchPoint = (ip.position + tp.position) * 0.5f;
+                    HasPose = true;
+
+                    // Pointing ray: palm -> index tip.
+                    XRHandJoint palm = hand.GetJoint(XRHandJointID.Palm);
+                    Pose pp;
+                    if (palm.TryGetPose(out pp))
+                    {
+                        _rayO = ip.position;
+                        Vector3 d = ip.position - pp.position;
+                        _rayD = d.sqrMagnitude > 1e-8f ? d.normalized : HeadForward();
+                        _rayValid = true;
+                    }
+                    else
+                    {
+                        _rayO = PinchPoint;
+                        _rayD = HeadForward();
+                        _rayValid = true;
+                    }
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            bool TryControllerPinch(out float strength)
+            {
+                strength = 0f;
+                try
+                {
+                    InputDevice dev = InputDevices.GetDeviceAtXRNode(
+                        IsLeft ? XRNode.LeftHand : XRNode.RightHand);
+                    if (!dev.isValid)
+                        return false;
+
+                    float t;
+                    if (dev.TryGetFeatureValue(CommonUsages.trigger, out t))
+                        strength = Mathf.Clamp01(t);
+                    else if (dev.TryGetFeatureValue(CommonUsages.grip, out t))
+                        strength = Mathf.Clamp01(t);
+                    else
+                        return false;
+
+                    Vector3 pos;
+                    Quaternion rot;
+                    if (dev.TryGetFeatureValue(CommonUsages.devicePosition, out pos) &&
+                        dev.TryGetFeatureValue(CommonUsages.deviceRotation, out rot))
+                    {
+                        PinchPoint = pos;
+                        _rayO = pos;
+                        _rayD = rot * Vector3.forward;
+                        HasPose = true;
+                        _rayValid = true;
+                    }
+                    else
+                    {
+                        HasPose = false;
+                        _rayValid = false;
+                    }
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            static Vector3 HeadForward()
+            {
+                Camera cam = Camera.main;
+                if (cam != null)
+                    return cam.transform.forward;
+                return Vector3.forward;
+            }
+        }
+    }
+}

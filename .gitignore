@@ -1,0 +1,17 @@
+Library/
+Temp/
+Logs/
+Builds/
+*.apk
+*.aab
+*.unitypackage
+.DS_Store
+*.z64
+*.n64
+*.v64
+*.sav
+*.sra
+ROMs/
+
+*.gb
+*.gbc
