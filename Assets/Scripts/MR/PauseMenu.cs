@@ -107,7 +107,10 @@ namespace PokemonYellowMR.MR
             bg.transform.localScale = new Vector3(0.70f, 0.88f, 1f);
             Destroy(bg.GetComponent<Collider>());
             var bm = new Material(Shader.Find("Unlit/Transparent"));
-            bm.color = new Color(0.86f, 0.84f, 0.76f, 0.92f);
+            // Mid-tone card: the panel fills most of the view at 0.9m, and a
+            // near-white card (was 0.86/0.84/0.76) read as a white flash on
+            // open. Dark text and the red title stay readable on this tone.
+            bm.color = new Color(0.58f, 0.56f, 0.49f, 0.94f);
             bg.GetComponent<MeshRenderer>().material = bm;
 
             var tgo = new GameObject("MenuTitle");

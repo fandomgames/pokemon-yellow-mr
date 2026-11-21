@@ -495,7 +495,10 @@ namespace PokemonYellowMR.MR
             bbox.size = new Vector3(fw + 0.09f, fh + 0.09f, 0.05f);
             _backingCollider = bbox;
             var sm = new Material(Shader.Find("Unlit/Texture"));
-            sm.color = Color.black;
+            // Unlit/Texture ignores .color and samples its default WHITE
+            // texture when none is bound, so "color = black" left the screen
+            // pure white until the emulator texture arrived. Bind real black.
+            sm.mainTexture = Texture2D.blackTexture;
             _screenRenderer = screen.GetComponent<MeshRenderer>();
             _screenRenderer.material = sm;
 
