@@ -48,6 +48,10 @@ namespace PokemonYellowMR.Companion
         bool _wasOnMap;
         GameObject _blob;
 
+        // All visuals live under _vis. Hiding deactivates _vis, never this
+        // GameObject: Unity skips Update on an inactive object, and Update
+        // is what pops him out, so self-deactivation hid him forever.
+        GameObject _vis;
         GameObject _body;
         Collider _bodyCollider;
         GameObject _iconA; // hearts / bolt / sweat (expression)
@@ -96,8 +100,10 @@ namespace PokemonYellowMR.Companion
         {
             _bridge = bridge;
             _window = window;
+            _vis = new GameObject("Visual");
+            _vis.transform.SetParent(transform, false);
             _body = PikachuModel.Build();
-            _body.transform.SetParent(transform, false);
+            _body.transform.SetParent(_vis.transform, false);
             _bodyCollider = _body.GetComponent<Collider>();
             _body.layer = 0; // default layer: window raycasts (layer 8) ignore him
 
@@ -120,7 +126,7 @@ namespace PokemonYellowMR.Companion
 
             _blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
             _blob.name = "Blob";
-            _blob.transform.SetParent(transform, false);
+            _blob.transform.SetParent(_vis.transform, false);
             _blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             _blob.transform.localScale = new Vector3(0.30f, 0.30f, 1f);
             Object.Destroy(_blob.GetComponent<Collider>());
@@ -129,7 +135,7 @@ namespace PokemonYellowMR.Companion
             blobMat.color = new Color(0f, 0f, 0f, 0.38f);
             _blob.GetComponent<MeshRenderer>().material = blobMat;
 
-            gameObject.SetActive(false);
+            _vis.SetActive(false);
             Debug.Log("[PikachuCompanion] built (voxel body + icons), hidden.");
         }
 
@@ -144,7 +150,7 @@ namespace PokemonYellowMR.Companion
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
             go.name = name;
-            go.transform.SetParent(transform, false);
+            go.transform.SetParent(_vis.transform, false);
             go.transform.localScale = new Vector3(size, size, 1f);
             Destroy(go.GetComponent<Collider>());
             return go;
@@ -293,7 +299,7 @@ namespace PokemonYellowMR.Companion
 
         void PopOut()
         {
-            gameObject.SetActive(true);
+            _vis.SetActive(true);
             _mode = Mode.PoppingOut;
             _popT = 0f;
             _popFrom = WindowScreenPos();
@@ -350,7 +356,7 @@ namespace PokemonYellowMR.Companion
             {
                 _mode = Mode.Hidden;
                 transform.localScale = Vector3.one;
-                gameObject.SetActive(false);
+                _vis.SetActive(false);
             }
         }
 
