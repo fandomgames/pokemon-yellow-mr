@@ -130,6 +130,10 @@ namespace PokemonYellowMR.Map
         bool _wasReadable;
         bool _wasBattle;
         readonly NpcState[] _npcBuf = new NpcState[MaxNpc];
+        // NPC seen drawn on the GB screen since entering this map: once
+        // seen, an off-screen $FF means "not drawn", not "gone".
+        readonly bool[] _npcSeen = new bool[MaxNpc];
+        int _npcSeenMap = -1;
         readonly string[] _textBuf = new string[TextRows];
         byte[] _textRaw = new byte[TextRows * TextCols];
         int _textHash;
@@ -221,6 +225,11 @@ namespace PokemonYellowMR.Map
             if (count < 0 || count > MaxNpc)
                 count = 0;
             s.npcCount = count;
+            if (s.map != _npcSeenMap)
+            {
+                _npcSeenMap = s.map;
+                System.Array.Clear(_npcSeen, 0, _npcSeen.Length);
+            }
             for (int i = 0; i < MaxNpc; i++)
             {
                 var n = new NpcState();
@@ -233,7 +242,27 @@ namespace PokemonYellowMR.Map
                     n.facing = core.ReadMemory((ushort)(b1 + OffFacing));
                     n.y = core.ReadMemory((ushort)(b2 + OffMapY));
                     n.x = core.ReadMemory((ushort)(b2 + OffMapX));
-                    n.active = n.picture != 0 && image != 0xFF;
+                    // The game sets image $FF both for sprites outside the
+                    // 10x9 GB screen (just not drawn) and for truly hidden
+                    // objects. The diorama shows the whole map, so keep an
+                    // NPC we've seen on screen at its last spot when it
+                    // scrolls off; $FF while ON screen = really hidden.
+                    // Screen window (pokered CheckSpriteAvailability; NPC
+                    // coords carry +4): y..y+8 rows, x..x+9 columns.
+                    bool onScreen = n.y >= s.y && n.y <= s.y + 8 &&
+                                    n.x >= s.x && n.x <= s.x + 9;
+                    if (n.picture == 0)
+                        _npcSeen[i] = false;
+                    else if (image != 0xFF)
+                        _npcSeen[i] = true;
+                    else if (onScreen)
+                        _npcSeen[i] = false;
+                    n.active = n.picture != 0 &&
+                               (image != 0xFF || (!onScreen && _npcSeen[i]));
+                }
+                else
+                {
+                    _npcSeen[i] = false;
                 }
                 _npcBuf[i] = n;
             }
