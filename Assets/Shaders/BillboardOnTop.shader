@@ -5,6 +5,8 @@ Shader "Custom/BillboardOnTop"
     // instead of burying. Alpha-discarded silhouette, no depth read
     // or write. Used by character billboards only -- terrain, shadows
     // and text keep normal depth.
+    // Skips pixels stamped by the hand occluder (stencil 1): figures
+    // stay over terrain but never over Farrah's real hand.
     Properties
     {
         _MainTex ("Texture", 2D) = "white" {}
@@ -17,6 +19,11 @@ Shader "Custom/BillboardOnTop"
         {
             ZWrite Off
             ZTest Always
+            Stencil
+            {
+                Ref 1
+                Comp NotEqual
+            }
             Blend SrcAlpha OneMinusSrcAlpha
             CGPROGRAM
             #pragma vertex vert

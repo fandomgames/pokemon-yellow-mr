@@ -472,6 +472,26 @@ namespace PokemonYellowMR.Map
             return true;
         }
 
+        /// <summary>
+        /// Hand presence over the diorama: true when world point p is above
+        /// the map's footprint (and no more than maxAbove meters over its
+        /// floor). surface = the floor point straight below p.
+        /// </summary>
+        public bool PointOverMap(Vector3 p, float maxAbove, out Vector3 surface)
+        {
+            surface = p;
+            if (!IsActive || _map == null || _root == null)
+                return false;
+            Vector3 local = _root.transform.InverseTransformPoint(p);
+            float hw = _map.w * BaseBlock / 2f;
+            float hh = _map.h * BaseBlock / 2f;
+            if (Mathf.Abs(local.x) > hw || Mathf.Abs(local.z) > hh)
+                return false;
+            surface = _root.transform.TransformPoint(new Vector3(local.x, GroundTopY(), local.z));
+            float above = p.y - surface.y;
+            return above > -0.05f && above < maxAbove;
+        }
+
         public void SetHeight(float y)
         {
             _heightY = Mathf.Clamp(y, 0f, 1.2f);

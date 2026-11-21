@@ -13,6 +13,9 @@ namespace PokemonYellowMR.MR
     /// (2) Cursor: a chunky Game Boy-style pixel hand at the pinch point
     /// while pinching, so grabbing has a visible target. Driven by the same
     /// XRHandSubsystem as PinchInput; nothing shows without tracking.
+    /// In map mode the cursor also shows whenever the hand is over the
+    /// diorama, with a soft drop shadow on the map floor below it, so
+    /// her hand never "disappears" relative to the map.
     /// </summary>
     public class HandVisuals : MonoBehaviour
     {
@@ -59,7 +62,11 @@ namespace PokemonYellowMR.MR
             public GameObject[] Segs = new GameObject[Bones.Length];
             public GameObject Palm;
             public GameObject Cursor;
+            public GameObject Shadow;
         }
+
+        const float MapPresenceHeight = 0.6f; // m above the map floor
+        Material _shadowMat;
 
         readonly List<XRHandSubsystem> _subs = new List<XRHandSubsystem>();
         Side _left;
@@ -92,6 +99,24 @@ namespace PokemonYellowMR.MR
             _right = BuildSide(false);
             _ctrlL = BuildBlob("CtrlL");
             _ctrlR = BuildBlob("CtrlR");
+        }
+
+        GameObject BuildShadow(string name)
+        {
+            if (_shadowMat == null)
+            {
+                _shadowMat = new Material(Shader.Find("Unlit/Transparent"));
+                _shadowMat.mainTexture = PokemonYellowMR.Map.MapMode.BlobTexture();
+                // Game Boy darkest shade, soft.
+                _shadowMat.color = new Color(8f / 255f, 24f / 255f, 32f / 255f, 0.55f);
+            }
+            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            go.name = name;
+            go.transform.SetParent(transform, false);
+            Destroy(go.GetComponent<Collider>());
+            go.GetComponent<MeshRenderer>().material = _shadowMat;
+            go.SetActive(false);
+            return go;
         }
 
         GameObject BuildBlob(string name)
@@ -132,6 +157,7 @@ namespace PokemonYellowMR.MR
             s.Cursor = PixelHand.Build();
             s.Cursor.transform.SetParent(transform, false);
             s.Cursor.SetActive(false);
+            s.Shadow = BuildShadow(isLeft ? "HandShadowL" : "HandShadowR");
             return s;
         }
 
@@ -218,30 +244,49 @@ namespace PokemonYellowMR.MR
 
             var hs = PinchInput.I != null ? (isLeft ? PinchInput.I.Left : PinchInput.I.Right) : null;
             bool pinching = tracked && hs != null && hs.IsPinching;
+
+            // Map mode: hand over the diorama -> cursor at the hand plus a
+            // drop shadow straight below it on the map floor.
+            Vector3 mapSurface = Vector3.zero;
+            bool overMap = tracked && hs != null && hs.HasPose && _map != null &&
+                           _map.PointOverMap(hs.PinchPoint, MapPresenceHeight, out mapSurface);
+
             Vector3 hoverHit = Vector3.zero;
             bool hovering = false;
-            if (!pinching && hs != null && _map != null)
+            if (!pinching && !overMap && hs != null && _map != null)
             {
                 Vector3 o;
                 Vector3 d;
                 if (hs.GetRay(out o, out d))
                     hovering = _map.RaycastMap(o, d, out hoverHit);
             }
-            s.Cursor.SetActive(pinching || hovering);
-            if (pinching || hovering)
+            bool atHand = pinching || overMap;
+            s.Cursor.SetActive(atHand || hovering);
+            if (atHand || hovering)
             {
-                Vector3 p = pinching ? hs.PinchPoint : hoverHit;
+                Vector3 p = atHand ? hs.PinchPoint : hoverHit;
                 Camera head = Camera.main;
                 if (head != null)
                 {
                     Vector3 toHead = (head.transform.position - p).normalized;
-                    p += toHead * (pinching ? 0.008f : 0.02f);
+                    p += toHead * (atHand ? 0.008f : 0.02f);
                     Vector3 flat = new Vector3(toHead.x, 0f, toHead.z);
                     if (flat.sqrMagnitude > 1e-6f)
                         s.Cursor.transform.rotation =
                             Quaternion.LookRotation(-flat.normalized, Vector3.up);
                 }
                 s.Cursor.transform.position = p;
+            }
+
+            s.Shadow.SetActive(overMap);
+            if (overMap)
+            {
+                // Tighter as the hand nears the map: a direct height cue.
+                float h = Mathf.Clamp01((hs.PinchPoint.y - mapSurface.y) / MapPresenceHeight);
+                float size = Mathf.Lerp(0.05f, 0.11f, h);
+                s.Shadow.transform.position = mapSurface + Vector3.up * 0.003f;
+                s.Shadow.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+                s.Shadow.transform.localScale = new Vector3(size, size, 1f);
             }
         }
 
