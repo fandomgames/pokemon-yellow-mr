@@ -113,22 +113,54 @@ namespace PokemonYellowMR.Inputs
                 PinchPoint = _fPinch;
             }
 
+            // Speed-adaptive (One-Euro style) ray filter. The ray is the
+            // lever arm for far grabs: direction comes from two joints ~8cm
+            // apart (palm -> index tip), so fractions of a degree of tracking
+            // noise become centimeters at 1.35-2.5m. Heavy smoothing while
+            // the hand is still; the cutoff opens with real motion so a
+            // deliberate move doesn't trail. (Was fixed rates 20/s origin,
+            // 12/s direction: ~1.9Hz on direction even at rest.)
+            const float DirMinCutoff = 0.7f;  // Hz at rest
+            const float DirBeta = 0.03f;      // Hz per deg/s of motion
+            const float OrgMinCutoff = 1.2f;  // Hz at rest
+            const float OrgBeta = 4f;         // Hz per m/s of motion
+            const float SpeedCutoff = 1.0f;   // Hz, smoothing of the speed estimate
+            float _dirSpeed;                  // deg/s, filtered
+            float _orgSpeed;                  // m/s, filtered
+
+            static float Alpha(float cutoffHz, float dt)
+            {
+                float tau = 1f / (2f * Mathf.PI * cutoffHz);
+                return 1f / (1f + tau / dt);
+            }
+
             void SetRay(Vector3 o, Vector3 d)
             {
                 Vector3 dn = d.sqrMagnitude > 1e-8f ? d.normalized : Vector3.forward;
-                if (!_fRayInit)
+                float dt = Time.unscaledDeltaTime;
+                if (!_fRayInit || dt <= 0f)
                 {
-                    _fRayO = o;
-                    _fRayD = dn;
-                    _fRayInit = true;
+                    if (!_fRayInit)
+                    {
+                        _fRayO = o;
+                        _fRayD = dn;
+                        _dirSpeed = 0f;
+                        _orgSpeed = 0f;
+                        _fRayInit = true;
+                    }
                 }
                 else
                 {
-                    float dt = Time.unscaledDeltaTime;
-                    float ko = 1f - Mathf.Exp(-20f * dt);
-                    float kd = 1f - Mathf.Exp(-12f * dt);
-                    _fRayO = Vector3.Lerp(_fRayO, o, ko);
-                    Vector3 nd = Vector3.Lerp(_fRayD, dn, kd);
+                    float aS = Alpha(SpeedCutoff, dt);
+                    float rawDirSpeed = Vector3.Angle(_fRayD, dn) / dt;
+                    _dirSpeed = Mathf.Lerp(_dirSpeed, rawDirSpeed, aS);
+                    float rawOrgSpeed = Vector3.Distance(_fRayO, o) / dt;
+                    _orgSpeed = Mathf.Lerp(_orgSpeed, rawOrgSpeed, aS);
+
+                    float ad = Alpha(DirMinCutoff + DirBeta * _dirSpeed, dt);
+                    float ao = Alpha(OrgMinCutoff + OrgBeta * _orgSpeed, dt);
+                    _fRayO = Vector3.Lerp(_fRayO, o, ao);
+                    Vector3 nd = Vector3.Slerp(_fRayD, dn, ad);
                     _fRayD = nd.sqrMagnitude > 1e-8f ? nd.normalized : dn;
                 }
                 _rayO = _fRayO;

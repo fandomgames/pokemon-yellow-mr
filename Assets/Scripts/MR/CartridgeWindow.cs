@@ -104,7 +104,25 @@ namespace PokemonYellowMR.MR
             public bool pendingTap;
             public Vector3 pendingPoint;
             public float pendingTime;
+            // Far-follow target tracking (speed-adaptive rate).
+            public Vector3 lastTarget;
+            public int lastFrame = -10;
+            public float targetSpeed;
         }
+
+        // Far grab follow. Deadzone is angular, so it scales with grab
+        // distance like the noise does (a fixed 5mm was ~0.15 deg at 2m,
+        // well under hand-ray jitter). Soft deadzone: only the excess beyond
+        // it is followed, so noise never triggers a catch-up step. Rate is
+        // 4.5/s while she holds still and opens toward FarRateMoving as the
+        // target really moves, so a deliberate move doesn't trail.
+        const float FarDeadAngle = 0.0105f; // tan(0.6 deg)
+        const float FarDeadMin = 0.005f;
+        const float FarDeadMax = 0.02f;
+        const float FarRateStill = 4.5f;
+        const float FarRateMoving = 14f;
+        const float FarMoveSpeedLo = 0.15f; // m/s: below this = holding still
+        const float FarMoveSpeedHi = 0.8f;  // m/s: at/above this = full rate
 
         public void Initialize(EmulatorRunner runner)
         {
@@ -1184,17 +1202,53 @@ namespace PokemonYellowMR.MR
             }
             Vector3 prev = transform.position;
             float dist = Vector3.Distance(prev, target);
-            float dead = hold.far ? 0.005f : 0.0015f;
-            if (dist > dead)
+            if (hold.far)
             {
-                float rate = hold.far ? 4.5f : 13f;
-                float k = 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime);
-                transform.position = Vector3.Lerp(prev, target, k);
+                FollowFar(hold, prev, target, dist);
+            }
+            else
+            {
+                // Near grab: unchanged (feels right in-headset).
+                float dead = 0.0015f;
+                if (dist > dead)
+                {
+                    float rate = 13f;
+                    float k = 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime);
+                    transform.position = Vector3.Lerp(prev, target, k);
+                }
             }
             float dt = Time.unscaledDeltaTime;
             if (dt > 0f)
                 _vel = Vector3.Lerp(_vel, (transform.position - prev) / dt, 0.35f);
             ClampToRoom();
+        }
+
+        void FollowFar(Hold hold, Vector3 prev, Vector3 target, float dist)
+        {
+            float dt = Time.unscaledDeltaTime;
+            if (hold.lastFrame != Time.frameCount - 1)
+            {
+                // New grab (or a gap): start from rest.
+                hold.targetSpeed = 0f;
+            }
+            else if (dt > 0f)
+            {
+                float inst = Vector3.Distance(target, hold.lastTarget) / dt;
+                hold.targetSpeed = Mathf.Lerp(hold.targetSpeed, inst,
+                    1f - Mathf.Exp(-10f * dt));
+            }
+            hold.lastTarget = target;
+            hold.lastFrame = Time.frameCount;
+
+            float dead = Mathf.Clamp(hold.dist * FarDeadAngle, FarDeadMin, FarDeadMax);
+            float excess = dist - dead;
+            if (excess <= 0f)
+                return;
+            float moving = Mathf.InverseLerp(FarMoveSpeedLo, FarMoveSpeedHi, hold.targetSpeed);
+            float rate = Mathf.Lerp(FarRateStill, FarRateMoving, moving);
+            float k = 1f - Mathf.Exp(-rate * dt);
+            Vector3 goal = prev + (target - prev) * (excess / dist);
+            transform.position = Vector3.Lerp(prev, goal, k);
         }
 
         void DragHandle(PinchInput.HandState hand, Hold hold)
