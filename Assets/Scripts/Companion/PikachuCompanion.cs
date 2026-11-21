@@ -16,7 +16,7 @@ namespace PokemonYellowMR.Companion
     ///
     /// Honest limitations (no room mesh in this phase): there is NO surface
     /// detection. He pops out onto the floor (y=0, matching the FloorLevel
-    /// grid) in front of the window; the player pinch-drags him to a desk
+    /// grid) beside her and follows when she moves; the player pinch-drags him to a desk
     /// or palm where he stays put (zero-G hold). Thrown, he falls to the
     /// floor plane and runs back. Arms-crossed is approximated by a hunch +
     /// turn-away (voxel limbs don't articulate).
@@ -34,6 +34,13 @@ namespace PokemonYellowMR.Companion
         const float HoldStillRadius = 0.03f;
         const float ThrowMinSpeed = 1.2f;
         const float Gravity = 9.8f;
+        // Companion spot: on the floor at her side (she plays on the
+        // floor), a little ahead so he's in view, clear of the play space.
+        const float BesideSide = 0.45f;   // m to her right
+        const float BesideAhead = 0.30f;  // m ahead
+        const float BesideWander = 0.2f;  // potter radius at her side
+        const float RefollowDist = 0.45f; // she moves this far -> he follows
+        const float HomeSlack = 0.35f;    // farther than this from home -> go home
 
         PikachuBridge _bridge;
         CartridgeWindow _window;
@@ -52,7 +59,9 @@ namespace PokemonYellowMR.Companion
         Material _sparkleMat;
 
         Mode _mode = Mode.Hidden;
-        Vector3 _anchor;          // home spot (floor in front of window)
+        Vector3 _anchor;          // home spot (floor beside her, or where she put him)
+        bool _placedByUser;       // she set him down somewhere: stay there
+        Vector3 _besideFrom;      // her floor position when the anchor was set
         Vector3 _walkTarget;
         float _walkIdleT;
         bool _hasWalkTarget;
@@ -222,15 +231,64 @@ namespace PokemonYellowMR.Companion
             return _window.transform.position;
         }
 
-        Vector3 FloorSpotInFront()
+        /// <summary>
+        /// Floor spot beside her: right of her, a little ahead. (Was 0.45m
+        /// along the window's forward, which points AWAY from her, so he
+        /// landed behind the window ~1.8m off.)
+        /// </summary>
+        Vector3 BesideUserSpot()
         {
-            Vector3 base_ = _window != null ? _window.transform.position : transform.position;
-            Vector3 fwd = _window != null ? _window.transform.forward : Vector3.forward;
-            fwd.y = 0f;
-            if (fwd.sqrMagnitude < 0.01f)
-                fwd = Vector3.forward;
-            fwd.Normalize();
-            return new Vector3(base_.x + fwd.x * 0.45f, 0f, base_.z + fwd.z * 0.45f);
+            Camera cam = Camera.main;
+            if (cam == null)
+                return new Vector3(transform.position.x, 0f, transform.position.z);
+            Vector3 f = cam.transform.forward;
+            f.y = 0f;
+            if (f.sqrMagnitude < 0.01f)
+                f = Vector3.forward;
+            f.Normalize();
+            Vector3 right = new Vector3(f.z, 0f, -f.x);
+            Vector3 h = UserFloorPos();
+            return h + right * BesideSide + f * BesideAhead;
+        }
+
+        static Vector3 UserFloorPos()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+                return Vector3.zero;
+            Vector3 h = cam.transform.position;
+            return new Vector3(h.x, 0f, h.z);
+        }
+
+        void AnchorBesideUser()
+        {
+            _anchor = BesideUserSpot();
+            _besideFrom = UserFloorPos();
+            _placedByUser = false;
+        }
+
+        /// <summary>
+        /// Stay with her: if she moves away, re-anchor beside her; if he is
+        /// away from home (any mood), go home first. Returns true while
+        /// he's travelling. Placed-by-her or off the floor: stays put.
+        /// </summary>
+        bool KeepBesideUser()
+        {
+            if (_placedByUser || transform.position.y > 0.05f)
+                return false;
+            if (Vector3.Distance(UserFloorPos(), _besideFrom) > RefollowDist)
+                AnchorBesideUser();
+            Vector3 to = _anchor - transform.position;
+            to.y = 0f;
+            float d = to.magnitude;
+            if (d <= HomeSlack)
+                return false;
+            FaceDir(to / d);
+            float speed = d > 1f ? RunSpeed : RunSpeed * 0.6f;
+            transform.position += to / d * Mathf.Min(d, speed * Time.unscaledDeltaTime);
+            WalkBob();
+            _hasWalkTarget = false;
+            return true;
         }
 
         void PopOut()
@@ -239,7 +297,8 @@ namespace PokemonYellowMR.Companion
             _mode = Mode.PoppingOut;
             _popT = 0f;
             _popFrom = WindowScreenPos();
-            _popTo = (_map != null && _map.IsActive) ? _map.TrailWorldPos() : FloorSpotInFront();
+            AnchorBesideUser();
+            _popTo = (_map != null && _map.IsActive) ? _map.TrailWorldPos() : _anchor;
             _anchor = new Vector3(_popTo.x, 0f, _popTo.z);
             _hasWalkTarget = false;
             _expression = PikachuBridge.Expression.Neutral;
@@ -261,7 +320,7 @@ namespace PokemonYellowMR.Companion
             {
                 _mode = Mode.Out;
                 transform.localScale = Vector3.one;
-                Debug.Log("[PikachuCompanion] out at " + _popTo);
+                Debug.Log("[PikachuCompanion] out at " + _popTo + " (her floor pos " + UserFloorPos() + ")");
             }
         }
 
@@ -302,6 +361,8 @@ namespace PokemonYellowMR.Companion
             if (_celebrateT > 0f)
                 return; // celebration drives the body
             if (TryMapFollow())
+                return;
+            if (KeepBesideUser())
                 return;
 
             switch (_expression)
@@ -350,7 +411,8 @@ namespace PokemonYellowMR.Companion
                 {
                     _wasOnMap = false;
                     transform.localScale = Vector3.one;
-                    _anchor = new Vector3(transform.position.x, 0f, transform.position.z);
+                    // Map closed: head back to her side.
+                    AnchorBesideUser();
                     _hasWalkTarget = false;
                 }
                 return false;
@@ -396,8 +458,10 @@ namespace PokemonYellowMR.Companion
                     FaceHead();
                     return;
                 }
-                Vector2 r = Random.insideUnitCircle * WanderRadius;
-                _walkTarget = new Vector3(_anchor.x + r.x, 0f, _anchor.y + r.y);
+                // (Was _anchor.y for z: always 0, so every wander drifted
+                // him toward the room's z=0 line, away from home.)
+                Vector2 r = Random.insideUnitCircle * (_placedByUser ? WanderRadius : BesideWander);
+                _walkTarget = new Vector3(_anchor.x + r.x, 0f, _anchor.z + r.y);
                 _hasWalkTarget = true;
             }
             Vector3 to = _walkTarget - transform.position;
@@ -591,6 +655,7 @@ namespace PokemonYellowMR.Companion
                 // Gentle release: he stays where put (desk/palm/floor).
                 _mode = Mode.Out;
                 _anchor = new Vector3(transform.position.x, 0f, transform.position.z);
+                _placedByUser = true;
                 _hasWalkTarget = false;
                 Debug.Log("[PikachuCompanion] placed at " + transform.position);
             }
@@ -618,10 +683,10 @@ namespace PokemonYellowMR.Companion
                     transform.position = p;
                     _mode = Mode.Out;
                     _hasWalkTarget = false;
-                    _anchor = FloorSpotInFront();
+                    AnchorBesideUser();
                     _walkTarget = _anchor;
                     _hasWalkTarget = true;
-                    Debug.Log("[PikachuCompanion] landed, running back");
+                    Debug.Log("[PikachuCompanion] landed, running back to her side");
                     return;
                 }
             }
