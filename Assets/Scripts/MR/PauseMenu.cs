@@ -53,6 +53,7 @@ namespace PokemonYellowMR.MR
         int _navHeldY;
         int _navHeldX;
         bool _trigPrev;
+        float _tapCooldownUntil;
         bool _aPrev;
         bool _bPrev;
         bool _gripPrev;
@@ -105,7 +106,7 @@ namespace PokemonYellowMR.MR
             bg.transform.localScale = new Vector3(0.70f, 0.88f, 1f);
             Destroy(bg.GetComponent<Collider>());
             var bm = new Material(Shader.Find("Unlit/Transparent"));
-            bm.color = new Color(0.96f, 0.94f, 0.86f, 0.96f);
+            bm.color = new Color(0.86f, 0.84f, 0.76f, 0.92f);
             bg.GetComponent<MeshRenderer>().material = bm;
 
             var tgo = new GameObject("MenuTitle");
@@ -402,13 +403,17 @@ namespace PokemonYellowMR.MR
             bool grip = FeatureBool(right, CommonUsages.gripButton) ||
                         FeatureAxis(right, CommonUsages.grip, 0.6f);
 
-            if ((trig && !_trigPrev) || (aBtn && !_aPrev) ||
+            if (((trig && !_trigPrev) || (aBtn && !_aPrev) ||
                 UnityEngine.Input.GetKeyDown(KeyCode.Return) ||
                 UnityEngine.Input.GetKeyDown(KeyCode.KeypadEnter) ||
-                UnityEngine.Input.GetKeyDown(KeyCode.Z))
+                UnityEngine.Input.GetKeyDown(KeyCode.Z)) &&
+                Time.unscaledTime >= _tapCooldownUntil)
             {
                 if (_selected >= 0 && _selected < _buttons.Count)
-                    _buttons[_selected].Tap();
+                {
+                    _tapCooldownUntil = Time.unscaledTime + 0.4f;
+                    _buttons[_selected].TryFire();
+                }
             }
             if ((bBtn && !_bPrev) || (grip && !_gripPrev))
                 SetOpen(false);
@@ -463,15 +468,16 @@ namespace PokemonYellowMR.MR
                 if (hit != null)
                 {
                     hit.SetHover(true);
-                    if (h.TappedThisFrame)
+                    if (h.DownThisFrame && Time.unscaledTime >= _tapCooldownUntil)
                     {
+                        _tapCooldownUntil = Time.unscaledTime + 0.4f;
                         int idx = _buttons.IndexOf(hit);
                         if (idx >= 0)
                         {
                             _selected = idx;
                             MoveCursor();
                         }
-                        hit.Tap();
+                        hit.TryFire();
                     }
                 }
             }

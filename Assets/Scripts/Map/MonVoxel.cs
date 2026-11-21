@@ -1,0 +1,144 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace PokemonYellowMR.Map
+{
+    /// <summary>
+    /// Battle-Pokemon voxel builder: the in-game front/back sprite art
+    /// extruded into a chunky voxel figure (greedy row runs of same
+    /// shade+depth), with vertex colors from the mon's palette. Paper
+    /// pixels (enclosed white) build solid so bellies read. Battle mons
+    /// only — overworld characters stay flat billboards.
+    /// </summary>
+    public static class MonVoxel
+    {
+        const int DepthFull = 10;
+        const int DepthEdge = 6;
+
+        public static Mesh BuildMesh(byte[] shades, bool[] paper, int w, int h,
+            Color32[] pal4, float s)
+        {
+            if (shades == null || shades.Length < w * h || pal4 == null || pal4.Length < 4)
+                return null;
+            int[,] depth = new int[w, h];
+            int count = 0;
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    bool solid = (shades[y * w + x] & 3) != 0 ||
+                        (paper != null && paper[y * w + x]);
+                    if (!solid)
+                        continue;
+                    depth[x, y] = IsInterior(shades, paper, w, h, x, y) ? DepthFull : DepthEdge;
+                    count++;
+                }
+            }
+            if (count == 0)
+                return null;
+            var verts = new List<Vector3>();
+            var colors = new List<Color32>();
+            var tris = new List<int>();
+            float x0 = -w * s * 0.5f;
+            for (int y = 0; y < h; y++)
+            {
+                int x = 0;
+                while (x < w)
+                {
+                    int sh = shades[y * w + x] & 3;
+                    bool isPaper = sh == 0 && paper != null && paper[y * w + x];
+                    if (sh == 0 && !isPaper)
+                    {
+                        x++;
+                        continue;
+                    }
+                    int x1 = x + 1;
+                    while (x1 < w)
+                    {
+                        int sh2 = shades[y * w + x1] & 3;
+                        bool paper2 = sh2 == 0 && paper != null && paper[y * w + x1];
+                        if (sh2 != sh || paper2 != isPaper || depth[x1, y] != depth[x, y])
+                            break;
+                        x1++;
+                    }
+                    Color32 c = isPaper
+                        ? new Color32(pal4[0].r, pal4[0].g, pal4[0].b, 255)
+                        : pal4[sh];
+                    AddBox(verts, colors, tris, c,
+                        x0 + x * s, (h - 1 - y) * s,
+                        (x1 - x) * s, s, depth[x, y] * s);
+                    x = x1;
+                }
+            }
+            var mesh = new Mesh();
+            mesh.name = "MonVoxel";
+            mesh.SetVertices(verts);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static bool SolidAt(byte[] shades, bool[] paper, int w, int h, int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= w || y >= h)
+                return false;
+            return (shades[y * w + x] & 3) != 0 || (paper != null && paper[y * w + x]);
+        }
+
+        static bool IsInterior(byte[] shades, bool[] paper, int w, int h, int x, int y)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (!SolidAt(shades, paper, w, h, x + dx, y + dy))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        static void AddBox(List<Vector3> verts, List<Color32> colors, List<int> tris,
+            Color32 color, float x, float y, float w, float h, float d)
+        {
+            float z0 = -d * 0.5f;
+            float z1 = d * 0.5f;
+            Vector3 v000 = new Vector3(x, y, z0);
+            Vector3 v100 = new Vector3(x + w, y, z0);
+            Vector3 v110 = new Vector3(x + w, y + h, z0);
+            Vector3 v010 = new Vector3(x, y + h, z0);
+            Vector3 v001 = new Vector3(x, y, z1);
+            Vector3 v101 = new Vector3(x + w, y, z1);
+            Vector3 v111 = new Vector3(x + w, y + h, z1);
+            Vector3 v011 = new Vector3(x, y + h, z1);
+            Quad(verts, colors, tris, color, v001, v101, v111, v011);
+            Quad(verts, colors, tris, color, v100, v000, v010, v110);
+            Quad(verts, colors, tris, color, v101, v100, v110, v111);
+            Quad(verts, colors, tris, color, v000, v001, v011, v010);
+            Quad(verts, colors, tris, color, v011, v111, v110, v010);
+            Quad(verts, colors, tris, color, v000, v100, v101, v001);
+        }
+
+        static void Quad(List<Vector3> verts, List<Color32> colors, List<int> tris,
+            Color32 color, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            int i = verts.Count;
+            verts.Add(a);
+            verts.Add(b);
+            verts.Add(c);
+            verts.Add(d);
+            colors.Add(color);
+            colors.Add(color);
+            colors.Add(color);
+            colors.Add(color);
+            tris.Add(i);
+            tris.Add(i + 1);
+            tris.Add(i + 2);
+            tris.Add(i);
+            tris.Add(i + 2);
+            tris.Add(i + 3);
+        }
+    }
+}

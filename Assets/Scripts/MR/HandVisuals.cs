@@ -66,6 +66,14 @@ namespace PokemonYellowMR.MR
         Side _right;
         Material _depthMat;
         Mesh _sphereMesh;
+        PokemonYellowMR.Map.MapMode _map;
+        GameObject _ctrlL;
+        GameObject _ctrlR;
+
+        public void BindMapMode(PokemonYellowMR.Map.MapMode mapMode)
+        {
+            _map = mapMode;
+        }
 
         void Awake()
         {
@@ -82,6 +90,20 @@ namespace PokemonYellowMR.MR
             Destroy(template);
             _left = BuildSide(true);
             _right = BuildSide(false);
+            _ctrlL = BuildBlob("CtrlL");
+            _ctrlR = BuildBlob("CtrlR");
+        }
+
+        GameObject BuildBlob(string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            var filter = go.AddComponent<MeshFilter>();
+            filter.mesh = _sphereMesh;
+            var renderer = go.AddComponent<MeshRenderer>();
+            renderer.material = _depthMat;
+            go.SetActive(false);
+            return go;
         }
 
         Side BuildSide(bool isLeft)
@@ -118,6 +140,29 @@ namespace PokemonYellowMR.MR
             XRHandSubsystem sys = RunningSubsystem();
             UpdateSide(_left, sys, true);
             UpdateSide(_right, sys, false);
+            UpdateControllerBlob(_ctrlL, XRNode.LeftHand);
+            UpdateControllerBlob(_ctrlR, XRNode.RightHand);
+        }
+
+        void UpdateControllerBlob(GameObject blob, XRNode node)
+        {
+            if (blob == null)
+                return;
+            var dev = InputDevices.GetDeviceAtXRNode(node);
+            Vector3 pos;
+            Quaternion rot;
+            if (dev.TryGetFeatureValue(CommonUsages.devicePosition, out pos) &&
+                dev.TryGetFeatureValue(CommonUsages.deviceRotation, out rot))
+            {
+                blob.transform.position = pos;
+                blob.transform.rotation = rot;
+                blob.transform.localScale = new Vector3(0.11f, 0.11f, 0.11f);
+                blob.SetActive(true);
+            }
+            else
+            {
+                blob.SetActive(false);
+            }
         }
 
         void UpdateSide(Side s, XRHandSubsystem sys, bool isLeft)
@@ -171,17 +216,26 @@ namespace PokemonYellowMR.MR
                 s.Palm.SetActive(false);
             }
 
-            bool pinching = tracked && PinchInput.I != null &&
-                            (isLeft ? PinchInput.I.Left.IsPinching : PinchInput.I.Right.IsPinching);
-            s.Cursor.SetActive(pinching);
-            if (pinching)
+            var hs = PinchInput.I != null ? (isLeft ? PinchInput.I.Left : PinchInput.I.Right) : null;
+            bool pinching = tracked && hs != null && hs.IsPinching;
+            Vector3 hoverHit = Vector3.zero;
+            bool hovering = false;
+            if (!pinching && hs != null && _map != null)
             {
-                Vector3 p = isLeft ? PinchInput.I.Left.PinchPoint : PinchInput.I.Right.PinchPoint;
+                Vector3 o;
+                Vector3 d;
+                if (hs.GetRay(out o, out d))
+                    hovering = _map.RaycastMap(o, d, out hoverHit);
+            }
+            s.Cursor.SetActive(pinching || hovering);
+            if (pinching || hovering)
+            {
+                Vector3 p = pinching ? hs.PinchPoint : hoverHit;
                 Camera head = Camera.main;
                 if (head != null)
                 {
                     Vector3 toHead = (head.transform.position - p).normalized;
-                    p += toHead * 0.008f; // float just off the occluder skin
+                    p += toHead * (pinching ? 0.008f : 0.02f);
                     Vector3 flat = new Vector3(toHead.x, 0f, toHead.z);
                     if (flat.sqrMagnitude > 1e-6f)
                         s.Cursor.transform.rotation =

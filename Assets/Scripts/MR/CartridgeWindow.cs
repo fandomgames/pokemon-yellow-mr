@@ -58,6 +58,8 @@ namespace PokemonYellowMR.MR
         TextMesh _statusLabel;
         Button3D _menuButton;
         Button3D _mapButton;
+        bool _confPrevA;
+        bool _confPrevTrig;
         GameObject _hintLabel;
         Texture2D _boundTexture;
 
@@ -76,12 +78,15 @@ namespace PokemonYellowMR.MR
         float _stretchStartF;
         float _stretchStartSize;
         float _twistPrevAng;
+        float _twistFiltAng;
         bool _twistHasPrev;
         float _handleStartDist;
         float _handleStartSize;
         Vector3 _vel;
         float _startTimer;
         float _statusT;
+        EmulatorRunner.BootState _lastBootState = (EmulatorRunner.BootState)(-1);
+        float _stateSince;
 
         class Hold
         {
@@ -133,9 +138,13 @@ namespace PokemonYellowMR.MR
             body.transform.SetParent(_cartGroup.transform, false);
             body.layer = InteractableLayer;
             var filter = body.AddComponent<MeshFilter>();
-            filter.mesh = ChamferedCartMesh(CartW, CartH, CartD, 0.02f);
+            filter.mesh = ChamferedCartMesh(CartW, CartH, CartD, 0.02f, 0.01f);
             var renderer = body.AddComponent<MeshRenderer>();
-            renderer.material = Solid(new Color(0.60f, 0.60f, 0.62f));
+            renderer.materials = new Material[]
+            {
+                Solid(new Color(0.60f, 0.60f, 0.62f)),
+                Solid(new Color(0.44f, 0.44f, 0.47f)),
+            };
             // Generous invisible grab volume so the cart is easy to catch
             // by ray at arm's length.
             var grabVol = new GameObject("CartGrabVolume");
@@ -154,28 +163,19 @@ namespace PokemonYellowMR.MR
             notch.layer = InteractableLayer;
             Destroy(notch.GetComponent<Collider>());
             notch.GetComponent<MeshRenderer>().material = Solid(new Color(0.08f, 0.08f, 0.10f));
+            BuildMoldedDetail();
 
-            // Yellow label in a recessed well on the viewer face (-Z).
-            // Pikachu art comes from her own ROM data (PikachuSprite rows).
-            LabelQuad("LabelRecess", new Vector3(0f, -0.008f, -0.0143f),
-                new Vector3(0.20f, 0.155f, 1f), new Color(0.32f, 0.32f, 0.34f));
-            LabelQuad("LabelBg", new Vector3(0f, -0.008f, -0.0146f),
-                new Vector3(0.19f, 0.145f, 1f), new Color(1f, 0.80f, 0.10f));
-            LabelText("LabelTitle", new Vector3(0f, 0.052f, -0.0149f), 0.011f,
-                new Color(0.10f, 0.15f, 0.60f), "Pok\u00e9mon");
-            LabelText("LabelGame", new Vector3(0f, 0.038f, -0.0149f), 0.0075f,
-                new Color(0.70f, 0.10f, 0.10f), "YELLOW VERSION");
-            LabelText("LabelEdition", new Vector3(0f, 0.028f, -0.0149f), 0.0045f,
-                new Color(0.15f, 0.15f, 0.20f), "Special Pikachu Edition");
-            LabelArt("LabelPikachu", new Vector3(0f, -0.018f, -0.0149f), 0.075f);
-            LabelQuad("LabelGbcBar", new Vector3(0.02f, -0.068f, -0.0149f),
-                new Vector3(0.15f, 0.014f, 1f), new Color(0.05f, 0.05f, 0.08f));
-            LabelText("LabelGbc", new Vector3(0.02f, -0.068f, -0.0151f), 0.006f,
-                Color.white, "GAME BOY COLOR");
-            LabelQuad("LabelEsrb", new Vector3(-0.078f, -0.068f, -0.0149f),
-                new Vector3(0.02f, 0.02f, 1f), Color.white);
-            LabelText("LabelEsrbE", new Vector3(-0.078f, -0.068f, -0.0151f), 0.008f,
-                new Color(0.1f, 0.1f, 0.1f), "E");
+            // One baked label quad, 0.5mm proud of the shell face.
+            var label = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            label.name = "Label";
+            label.transform.SetParent(_cartGroup.transform, false);
+            label.transform.localPosition = new Vector3(0f, -0.008f, -0.0145f);
+            label.transform.localScale = new Vector3(0.19f, 0.145f, 1f);
+            Destroy(label.GetComponent<Collider>());
+            var lm = new Material(Shader.Find("Standard"));
+            lm.mainTexture = BakeLabelTexture();
+            lm.SetFloat("_Glossiness", 0.4f);
+            label.GetComponent<MeshRenderer>().material = lm;
 
             // How-to hint under the cartridge; gone after the first open.
             var hgo = new GameObject("CartHint");
@@ -191,93 +191,170 @@ namespace PokemonYellowMR.MR
             _hintLabel = hgo;
         }
 
-        void LabelQuad(string name, Vector3 pos, Vector3 size, Color color)
-        {
-            // Identity rotation: quads and text read correctly from the
-            // viewer side (-Z), same as the game screen.
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            q.name = name;
-            q.transform.SetParent(_cartGroup.transform, false);
-            q.transform.localPosition = pos;
-            q.transform.localScale = size;
-            Destroy(q.GetComponent<Collider>());
-            var m = new Material(Shader.Find("Unlit/Color"));
-            m.color = color;
-            q.GetComponent<MeshRenderer>().material = m;
-        }
-
-        void LabelText(string name, Vector3 pos, float charSize, Color color, string text)
-        {
-            var tgo = new GameObject(name);
-            tgo.transform.SetParent(_cartGroup.transform, false);
-            tgo.transform.localPosition = pos;
-            var tm = tgo.AddComponent<TextMesh>();
-            tm.fontSize = 48;
-            tm.characterSize = charSize;
-            tm.anchor = TextAnchor.MiddleCenter;
-            tm.alignment = TextAlignment.Center;
-            tm.color = color;
-            tm.text = text;
-        }
-
-        void LabelArt(string name, Vector3 pos, float size)
-        {
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            q.name = name;
-            q.transform.SetParent(_cartGroup.transform, false);
-            q.transform.localPosition = pos;
-            q.transform.localScale = new Vector3(size, size, 1f);
-            Destroy(q.GetComponent<Collider>());
-            var m = new Material(Shader.Find("Unlit/Transparent"));
-            m.mainTexture = PikachuLabelTexture();
-            q.GetComponent<MeshRenderer>().material = m;
-        }
-
-        static Texture2D PikachuLabelTexture()
-        {
-            // Same source as the Phase 3 companion: the front-sprite rows
-            // baked from gfx/pokemon/front/pikachu.png, same vivid palette.
-            string[] rows = PikachuSprite.Rows;
-            int w = PikachuSprite.Width;
-            int h = PikachuSprite.Height;
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
-            tex.filterMode = FilterMode.Point;
-            for (int y = 0; y < h; y++)
+        static readonly System.Collections.Generic.Dictionary<char, byte> LabelBytes =
+            new System.Collections.Generic.Dictionary<char, byte>
             {
-                for (int x = 0; x < w; x++)
-                {
-                    char c = rows[y][x];
-                    Color32 col = c == 'Y' ? new Color32(255, 255, 0, 255)
-                        : c == 'O' ? new Color32(230, 115, 0, 255)
-                        : c == 'K' ? new Color32(25, 25, 25, 255)
-                        : new Color32(0, 0, 0, 0);
-                    tex.SetPixel(x, h - 1 - y, col);
-                }
+                { 'A', 0x80 }, { 'B', 0x81 }, { 'C', 0x82 }, { 'E', 0x84 },
+                { 'G', 0x86 }, { 'I', 0x88 }, { 'L', 0x8B }, { 'M', 0x8C },
+                { 'N', 0x8D }, { 'O', 0x8E }, { 'P', 0x8F }, { 'R', 0x91 },
+                { 'S', 0x92 }, { 'V', 0x95 }, { 'W', 0x96 }, { 'Y', 0x98 },
+                { 'a', 0xA0 }, { 'c', 0xA2 }, { 'd', 0xA3 }, { 'e', 0xA4 },
+                { 'h', 0xA7 }, { 'i', 0xA8 }, { 'k', 0xAA }, { 'l', 0xAB },
+                { 'm', 0xAC }, { 'n', 0xAD }, { 'o', 0xAE }, { 'p', 0xAF },
+                { 't', 0xB3 }, { 'u', 0xB4 }, { 'é', 0xBA },
+            };
+
+        static Texture2D BakeLabelTexture()
+        {
+            const int TW = 512;
+            const int TH = 384;
+            var tex = new Texture2D(TW, TH, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Point;
+            var px = new Color32[TW * TH];
+            var edge = new Color32(82, 82, 87, 255);
+            for (int i = 0; i < px.Length; i++)
+                px[i] = edge;
+            FillRect(px, TW, TH, 14, 14, TW - 28, TH - 28, new Color32(255, 204, 26, 255));
+            byte[] font = PokemonYellowMR.Map.MapData.FontPixels();
+            BlitGlyphs(px, TW, TH, font, "Pokémon", 60, 30, 7, new Color32(26, 38, 153, 255));
+            BlitGlyphs(px, TW, TH, font, "YELLOW VERSION", 32, 102, 4, new Color32(179, 26, 26, 255));
+            BlitGlyphs(px, TW, TH, font, "Special Pikachu Edition", 80, 142, 2,
+                new Color32(38, 38, 51, 255));
+            BlitPikachu(px, TW, TH, 176, 168, 4);
+            FillRect(px, TW, TH, 150, 338, 340, 26, new Color32(13, 13, 20, 255));
+            BlitGlyphs(px, TW, TH, font, "GAME BOY COLOR", 216, 341, 2,
+                new Color32(255, 255, 255, 255));
+            FillRect(px, TW, TH, 24, 334, 30, 30, new Color32(255, 255, 255, 255));
+            BlitGlyphs(px, TW, TH, font, "E", 27, 337, 3, new Color32(26, 26, 26, 255));
+            var cols = new Color32[TW * TH];
+            for (int y = 0; y < TH; y++)
+            {
+                for (int x = 0; x < TW; x++)
+                    cols[(TH - 1 - y) * TW + x] = px[y * TW + x];
             }
+            tex.SetPixels32(cols);
             tex.Apply(false);
             return tex;
         }
 
-        static Mesh ChamferedCartMesh(float w, float h, float d, float c)
+        static void FillRect(Color32[] px, int tw, int th, int x0, int y0, int w, int h, Color32 c)
         {
-            // Convex hexagon profile (front view), fan-triangulated caps.
+            for (int y = y0; y < y0 + h; y++)
+            {
+                if (y < 0 || y >= th)
+                    continue;
+                for (int x = x0; x < x0 + w; x++)
+                {
+                    if (x < 0 || x >= tw)
+                        continue;
+                    px[y * tw + x] = c;
+                }
+            }
+        }
+
+        static void BlitGlyphs(Color32[] px, int tw, int th, byte[] font,
+            string text, int x0, int y0, int scale, Color32 color)
+        {
+            if (font == null)
+                return;
+            int cx = x0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch == ' ')
+                {
+                    cx += 8 * scale;
+                    continue;
+                }
+                byte b;
+                if (!LabelBytes.TryGetValue(ch, out b) || b < 0x80)
+                {
+                    cx += 8 * scale;
+                    continue;
+                }
+                int gi = (b - 0x80) * 64;
+                if (gi < 0 || gi + 64 > font.Length)
+                {
+                    cx += 8 * scale;
+                    continue;
+                }
+                for (int py = 0; py < 8; py++)
+                {
+                    for (int pxx = 0; pxx < 8; pxx++)
+                    {
+                        if (font[gi + py * 8 + pxx] == 0)
+                            continue;
+                        for (int sy = 0; sy < scale; sy++)
+                        {
+                            for (int sx = 0; sx < scale; sx++)
+                            {
+                                int dx = cx + pxx * scale + sx;
+                                int dy = y0 + py * scale + sy;
+                                if (dx >= 0 && dx < tw && dy >= 0 && dy < th)
+                                    px[dy * tw + dx] = color;
+                            }
+                        }
+                    }
+                }
+                cx += 8 * scale;
+            }
+        }
+
+        static void BlitPikachu(Color32[] px, int tw, int th, int x0, int y0, int scale)
+        {
+            string[] rows = PikachuSprite.Rows;
+            for (int y = 0; y < PikachuSprite.Height; y++)
+            {
+                for (int x = 0; x < PikachuSprite.Width; x++)
+                {
+                    char c = rows[y][x];
+                    if (c == '.')
+                        continue;
+                    Color32 col = c == 'Y' ? new Color32(255, 255, 0, 255)
+                        : c == 'O' ? new Color32(230, 115, 0, 255)
+                        : c == 'K' ? new Color32(25, 25, 25, 255)
+                        : c == 'R' ? new Color32(232, 50, 50, 255)
+                        : c == 'W' ? new Color32(245, 245, 245, 255)
+                        : new Color32(255, 255, 0, 255);
+                    for (int sy = 0; sy < scale; sy++)
+                    {
+                        for (int sx = 0; sx < scale; sx++)
+                        {
+                            int dx = x0 + x * scale + sx;
+                            int dy = y0 + y * scale + sy;
+                            if (dx >= 0 && dx < tw && dy >= 0 && dy < th)
+                                px[dy * tw + dx] = col;
+                        }
+                    }
+                }
+            }
+        }
+
+        static Mesh ChamferedCartMesh(float w, float h, float d, float c, float cBot)
+        {
+            // Convex octagon profile (front view), fan-triangulated caps.
             // Winding verified outward (front = cross(b-a, c-a) direction).
+            // Submesh 0 = viewer half, 1 = back half (darker plastic).
             Vector2[] p = new Vector2[]
             {
-                new Vector2(-w / 2f, -h / 2f),
-                new Vector2(w / 2f, -h / 2f),
+                new Vector2(-w / 2f + cBot, -h / 2f),
+                new Vector2(w / 2f - cBot, -h / 2f),
+                new Vector2(w / 2f, -h / 2f + cBot),
                 new Vector2(w / 2f, h / 2f - c),
                 new Vector2(w / 2f - c, h / 2f),
                 new Vector2(-w / 2f + c, h / 2f),
                 new Vector2(-w / 2f, h / 2f - c),
+                new Vector2(-w / 2f, -h / 2f + cBot),
             };
             var verts = new List<Vector3>();
-            var tris = new List<int>();
+            var front = new List<int>();
+            var back = new List<int>();
             float z0 = -d / 2f;
             float z1 = d / 2f;
             for (int cap = 0; cap < 2; cap++)
             {
                 float z = cap == 0 ? z1 : z0;
+                List<int> tris = cap == 0 ? back : front;
                 int center = verts.Count;
                 verts.Add(new Vector3(0f, 0f, z));
                 int[] ring = new int[p.Length];
@@ -309,22 +386,67 @@ namespace PokemonYellowMR.MR
                 int a = verts.Count;
                 verts.Add(new Vector3(p[i].x, p[i].y, z0));
                 verts.Add(new Vector3(p[j].x, p[j].y, z0));
+                verts.Add(new Vector3(p[j].x, p[j].y, 0f));
+                verts.Add(new Vector3(p[i].x, p[i].y, 0f));
+                front.Add(a);
+                front.Add(a + 1);
+                front.Add(a + 2);
+                front.Add(a);
+                front.Add(a + 2);
+                front.Add(a + 3);
+                int b = verts.Count;
+                verts.Add(new Vector3(p[i].x, p[i].y, 0f));
+                verts.Add(new Vector3(p[j].x, p[j].y, 0f));
                 verts.Add(new Vector3(p[j].x, p[j].y, z1));
                 verts.Add(new Vector3(p[i].x, p[i].y, z1));
-                tris.Add(a);
-                tris.Add(a + 1);
-                tris.Add(a + 2);
-                tris.Add(a);
-                tris.Add(a + 2);
-                tris.Add(a + 3);
+                back.Add(b);
+                back.Add(b + 1);
+                back.Add(b + 2);
+                back.Add(b);
+                back.Add(b + 2);
+                back.Add(b + 3);
             }
             var mesh = new Mesh();
             mesh.name = "CartShell";
             mesh.SetVertices(verts);
-            mesh.SetTriangles(tris, 0);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(front, 0);
+            mesh.SetTriangles(back, 1);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        void BuildMoldedDetail()
+        {
+            Material ridge = Solid(new Color(0.52f, 0.52f, 0.55f));
+            Material seam = Solid(new Color(0.25f, 0.25f, 0.28f));
+            foreach (float sx in new float[] { -1f, 1f })
+            {
+                foreach (float z in new float[] { -0.008f, 0f, 0.008f })
+                    MoldBox("GripRidge", new Vector3(sx * (CartW / 2f), 0f, z),
+                        new Vector3(0.003f, 0.12f, 0.004f), ridge);
+            }
+            MoldBox("SeamTop", new Vector3(0f, CartH / 2f - 0.006f, 0f),
+                new Vector3(CartW - 0.03f, 0.0025f, CartD + 0.002f), seam);
+            MoldBox("SeamBottom", new Vector3(0f, -(CartH / 2f - 0.006f), 0f),
+                new Vector3(CartW - 0.03f, 0.0025f, CartD + 0.002f), seam);
+            MoldBox("SeamLeft", new Vector3(-(CartW / 2f), 0f, 0f),
+                new Vector3(0.004f, CartH - 0.05f, CartD + 0.002f), seam);
+            MoldBox("SeamRight", new Vector3(CartW / 2f, 0f, 0f),
+                new Vector3(0.004f, CartH - 0.05f, CartD + 0.002f), seam);
+        }
+
+        void MoldBox(string name, Vector3 pos, Vector3 size, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(_cartGroup.transform, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = size;
+            go.layer = InteractableLayer;
+            Destroy(go.GetComponent<Collider>());
+            go.GetComponent<MeshRenderer>().material = mat;
         }
 
         void BuildWindow()
@@ -382,7 +504,7 @@ namespace PokemonYellowMR.MR
             _statusLabel.alignment = TextAlignment.Center;
             _statusLabel.color = new Color(0.7f, 0.9f, 0.7f);
 
-            Vector3 btnSize = new Vector3(0.09f, 0.05f, 0.02f);
+            Vector3 btnSize = new Vector3(0.07f, 0.035f, 0.02f);
             _menuButton = Button3D.Create(transform, Vector3.zero, btnSize,
                 "MENU", Color.white);
             _menuButton.OnTapAction = () =>
@@ -417,9 +539,9 @@ namespace PokemonYellowMR.MR
         {
             float winH = _winSize * _baseFh / _baseFw;
             _menuButton.transform.localPosition =
-                new Vector3(_winSize / 2f + 0.075f, winH / 2f - 0.05f, 0f);
+                new Vector3(_winSize / 2f - 0.10f, winH / 2f - 0.05f, 0.03f);
             _mapButton.transform.localPosition =
-                new Vector3(_winSize / 2f + 0.075f, winH / 2f - 0.115f, 0f);
+                new Vector3(_winSize / 2f - 0.10f, winH / 2f - 0.115f, 0.03f);
             _handleKnob.transform.localPosition =
                 new Vector3(_winSize / 2f, -winH / 2f, 0f);
             _statusLabel.transform.localPosition =
@@ -724,6 +846,8 @@ namespace PokemonYellowMR.MR
             UpdateFreeDrift();
             UpdateStartPulse();
             UpdateScreenTexture();
+            UpdateButtonPoke();
+            UpdateButtonConfirm();
             UpdateStatusLabel();
             UpdateMenuHover();
             UpdatePlacementSave();
@@ -744,10 +868,14 @@ namespace PokemonYellowMR.MR
 
         void OnDown(PinchInput.HandState hand, Hold hold)
         {
-            // Tap targets first (screen, menu button).
+            // Tap targets first (menu/map buttons, then screen).
             if (IsWindow)
             {
                 if (TryHandleGrab(hand, hold))
+                    return;
+                if (TryFireButton(_menuButton, hand))
+                    return;
+                if (TryFireButton(_mapButton, hand))
                     return;
                 Vector3 tapPoint;
                 bool tapFar;
@@ -767,30 +895,82 @@ namespace PokemonYellowMR.MR
                     hold.pendingTime = Time.unscaledTime;
                     return;
                 }
-                if (_menuButton != null &&
-                    (NearHit(_menuButton.Collider, hand.PinchPoint, NearTapR) ||
-                     RayHit(_menuButton.Collider, hand)))
-                {
-                    hold.active = false;
-                    hold.far = true;
-                    hold.dist = -2f; // marker: pending menu tap
-                    return;
-                }
-                if (_mapButton != null &&
-                    (NearHit(_mapButton.Collider, hand.PinchPoint, NearTapR) ||
-                     RayHit(_mapButton.Collider, hand)))
-                {
-                    hold.active = false;
-                    hold.far = true;
-                    hold.dist = -3f; // marker: pending map tap
-                    return;
-                }
             }
+
 
             // Grab: near sphere, else far ray.
             if (TryNearGrab(hand, hold))
                 return;
             TryFarGrab(hand, hold);
+        }
+
+        void UpdateButtonPoke()
+        {
+            if (!IsWindow || PinchInput.I == null)
+                return;
+            PokeOne(_menuButton, PinchInput.I.Left);
+            PokeOne(_menuButton, PinchInput.I.Right);
+            PokeOne(_mapButton, PinchInput.I.Left);
+            PokeOne(_mapButton, PinchInput.I.Right);
+        }
+
+        void PokeOne(Button3D btn, PinchInput.HandState hand)
+        {
+            if (btn == null || !hand.HasPose)
+                return;
+            btn.PokeCheck(hand.PinchPoint, !hand.IsPinching);
+        }
+
+        void UpdateButtonConfirm()
+        {
+            if (!IsWindow || PinchInput.I == null)
+                return;
+            var dev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(
+                UnityEngine.XR.XRNode.RightHand);
+            bool a = false;
+            bool t = false;
+            bool bv;
+            float fv;
+            if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bv) && bv)
+                a = true;
+            if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bv) && bv)
+                t = true;
+            else if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out fv) && fv > 0.6f)
+                t = true;
+            if ((a && !_confPrevA) || (t && !_confPrevTrig))
+            {
+                ConfirmOne(_menuButton);
+                ConfirmOne(_mapButton);
+            }
+            _confPrevA = a;
+            _confPrevTrig = t;
+        }
+
+        void ConfirmOne(Button3D btn)
+        {
+            if (btn == null || PinchInput.I == null)
+                return;
+            foreach (var hand in new PinchInput.HandState[] { PinchInput.I.Left, PinchInput.I.Right })
+            {
+                if (RayHit(btn.Collider, hand))
+                {
+                    btn.TryFire();
+                    return;
+                }
+            }
+        }
+
+        bool TryFireButton(Button3D btn, PinchInput.HandState hand)
+        {
+            if (btn == null || !btn.gameObject.activeInHierarchy)
+                return false;
+            if (NearHit(btn.Collider, hand.PinchPoint, NearTapR) ||
+                RayHit(btn.Collider, hand))
+            {
+                btn.TryFire();
+                return true;
+            }
+            return false;
         }
 
         void OnUp(PinchInput.HandState hand, Hold hold)
@@ -800,20 +980,6 @@ namespace PokemonYellowMR.MR
                 hold.pendingTap = false;
                 if (hand.TappedThisFrame)
                     PulseStart();
-                return;
-            }
-            if (hold.dist == -2f)
-            {
-                hold.dist = 0f;
-                if (hand.TappedThisFrame && _menuButton != null)
-                    _menuButton.Tap();
-                return;
-            }
-            if (hold.dist == -3f)
-            {
-                hold.dist = 0f;
-                if (hand.TappedThisFrame && _mapButton != null)
-                    _mapButton.Tap();
                 return;
             }
             if (hold.active)
@@ -975,8 +1141,14 @@ namespace PokemonYellowMR.MR
                 target = hand.PinchPoint + hold.offset;
             }
             Vector3 prev = transform.position;
-            float k = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
-            transform.position = Vector3.Lerp(prev, target, k);
+            float dist = Vector3.Distance(prev, target);
+            float dead = hold.far ? 0.005f : 0.0015f;
+            if (dist > dead)
+            {
+                float rate = hold.far ? 4.5f : 13f;
+                float k = 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime);
+                transform.position = Vector3.Lerp(prev, target, k);
+            }
             float dt = Time.unscaledDeltaTime;
             if (dt > 0f)
                 _vel = Vector3.Lerp(_vel, (transform.position - prev) / dt, 0.35f);
@@ -1034,6 +1206,7 @@ namespace PokemonYellowMR.MR
                     _stretchStartF = _scaleF;
                     _stretchStartSize = _winSize;
                     _twistPrevAng = HandsYaw();
+                    _twistFiltAng = _twistPrevAng;
                     _twistHasPrev = true;
                     _vel = Vector3.zero;
                 }
@@ -1054,8 +1227,20 @@ namespace PokemonYellowMR.MR
             // Two-hand twist turns the shell (works in both forms).
             float ang = HandsYaw();
             if (_twistHasPrev)
-                RotateYaw(Mathf.DeltaAngle(_twistPrevAng, ang) * Mathf.Deg2Rad);
-            _twistPrevAng = ang;
+            {
+                _twistFiltAng += Mathf.DeltaAngle(_twistFiltAng, ang) * 0.5f;
+                float dAng = Mathf.DeltaAngle(_twistPrevAng, _twistFiltAng);
+                if (Mathf.Abs(dAng) > 0.15f)
+                {
+                    RotateYaw(dAng * Mathf.Deg2Rad);
+                    _twistPrevAng = _twistFiltAng;
+                }
+            }
+            else
+            {
+                _twistPrevAng = ang;
+                _twistFiltAng = ang;
+            }
             _twistHasPrev = true;
             if (!IsWindow)
             {
@@ -1145,16 +1330,28 @@ namespace PokemonYellowMR.MR
         {
             if (_statusLabel == null)
                 return;
-            _statusLabel.gameObject.SetActive(IsWindow && HudOn);
-            if (!IsWindow || !HudOn || _runner == null)
+            bool show = IsWindow && HudOn;
+            if (_runner != null && _runner.State != _lastBootState)
+            {
+                _lastBootState = _runner.State;
+                _stateSince = Time.unscaledTime;
+            }
+            if (show && _runner != null && _runner.State == EmulatorRunner.BootState.Running &&
+                !AppSettings.Debug)
+                show = Time.unscaledTime - _stateSince < 6f;
+            _statusLabel.gameObject.SetActive(show);
+            if (!show || _runner == null)
                 return;
             _statusT -= Time.unscaledDeltaTime;
             if (_statusT > 0f)
                 return;
             _statusT = 0.25f;
             string s = _runner.State.ToString();
-            if (_runner.State == EmulatorRunner.BootState.Running && AppSettings.Debug)
-                s += $"  {_runner.Fps:0}fps  {_runner.FramesEmulated}f\nSTICK L/R: TURN  U/D: SIZE";
+            if (_runner.State == EmulatorRunner.BootState.Running)
+            {
+                if (AppSettings.Debug)
+                    s += $"  {_runner.Fps:0}fps  {_runner.FramesEmulated}f\nSTICK L/R: TURN  U/D: SIZE";
+            }
             else if (!string.IsNullOrEmpty(_runner.StatusMessage))
                 s = _runner.StatusMessage.Split('\n')[0];
             _statusLabel.text = s;
@@ -1162,7 +1359,7 @@ namespace PokemonYellowMR.MR
             {
                 var knobRenderer = _handleKnob.GetComponent<MeshRenderer>();
                 if (knobRenderer != null)
-                    knobRenderer.enabled = AppSettings.Debug;
+                    knobRenderer.enabled = IsWindow;
             }
         }
 

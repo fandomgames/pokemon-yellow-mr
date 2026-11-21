@@ -20,7 +20,7 @@ namespace PokemonYellowMR.Map
         public const float BaseBlock = 0.30f;
         public const int InteractableLayer = 8;
 
-        const float ExtrudeBlocks = 0.5f;
+        const float WallHeightPx = 16f;
         const float GroundSlabBlocks = 0.03f;
         const float WaterTopBlocks = 0.015f;
         const float TreeHeightBlocks = 0.55f;
@@ -50,6 +50,11 @@ namespace PokemonYellowMR.Map
         Texture2D _atlas;
         MeshFilter _blobFilter;
         MeshFilter _grassFilter;
+        MeshFilter _treeFilter;
+        int _arenaX = -1;
+        int _arenaY = -1;
+        int _arenaW;
+        int _arenaH;
         byte[] _arenaBlk;
         int _arenaGrass = -1;
         static readonly HashSet<int> MeadowBlocks =
@@ -70,6 +75,7 @@ namespace PokemonYellowMR.Map
             public Texture2D atlas;
             public Mesh grass;
             public Texture2D tuftTex;
+            public Mesh trees;
         }
 
         static readonly System.Collections.Generic.Dictionary<string, CachedMap> _cache =
@@ -123,7 +129,6 @@ namespace PokemonYellowMR.Map
         int _prevEnemyHp = -1;
         MapBridge.BattleState _lastBattle;
         readonly float[] _lungeT = new float[2];
-        readonly float[] _figH = new float[2];
         readonly float[] _flashT = new float[2];
         readonly Vector3[] _lungeBase = new Vector3[2];
         readonly Vector3[] _lungeDir = new Vector3[2];
@@ -251,7 +256,7 @@ namespace PokemonYellowMR.Map
             _solidFilter = new GameObject("Solids").AddComponent<MeshFilter>();
             _solidFilter.transform.SetParent(_root.transform, false);
             var sr = _solidFilter.gameObject.AddComponent<MeshRenderer>();
-            sr.material = new Material(Shader.Find("Unlit/Texture"));
+            sr.material = new Material(Shader.Find("Custom/AtlasVC"));
 
             _blobFilter = new GameObject("BoxBlobs").AddComponent<MeshFilter>();
             _blobFilter.transform.SetParent(_root.transform, false);
@@ -263,9 +268,12 @@ namespace PokemonYellowMR.Map
             _grassFilter = new GameObject("GrassTufts").AddComponent<MeshFilter>();
             _grassFilter.transform.SetParent(_root.transform, false);
             var gr = _grassFilter.gameObject.AddComponent<MeshRenderer>();
-            var gmat = new Material(Shader.Find("Unlit/Transparent"));
-            gmat.color = Color.white;
+            var gmat = new Material(Shader.Find("Custom/AtlasVC"));
             gr.material = gmat;
+            _treeFilter = new GameObject("TreeStacks").AddComponent<MeshFilter>();
+            _treeFilter.transform.SetParent(_root.transform, false);
+            var tr = _treeFilter.gameObject.AddComponent<MeshRenderer>();
+            tr.material = new Material(Shader.Find("Custom/AtlasVC"));
 
             _frame = new GameObject("Frame");
             _frame.transform.SetParent(_root.transform, false);
@@ -443,6 +451,27 @@ namespace PokemonYellowMR.Map
             Debug.Log("[MapMode] map mode " + (on ? "ON" : "OFF"));
         }
 
+        public bool RaycastMap(Vector3 o, Vector3 d, out Vector3 hit)
+        {
+            hit = Vector3.zero;
+            if (!IsActive)
+                return false;
+            float planeY = transform.position.y + 0.02f;
+            if (Mathf.Abs(d.y) < 1e-4f)
+                return false;
+            float t = (planeY - o.y) / d.y;
+            if (t < 0f || t > 50f)
+                return false;
+            Vector3 p = o + d * t;
+            Vector3 local = _root.transform.InverseTransformPoint(p);
+            float hw = _map != null ? _map.w * BaseBlock / 2f + 0.3f : 1f;
+            float hh = _map != null ? _map.h * BaseBlock / 2f + 0.3f : 1f;
+            if (Mathf.Abs(local.x) > hw || Mathf.Abs(local.z) > hh)
+                return false;
+            hit = p;
+            return true;
+        }
+
         public void SetHeight(float y)
         {
             _heightY = Mathf.Clamp(y, 0f, 1.2f);
@@ -534,6 +563,8 @@ namespace PokemonYellowMR.Map
             _blobFilter.mesh = cached.blobs;
             _grassFilter.mesh = cached.grass;
             _grassFilter.GetComponent<MeshRenderer>().material.mainTexture = cached.tuftTex;
+            _treeFilter.mesh = cached.trees;
+            _treeFilter.GetComponent<MeshRenderer>().material.mainTexture = cached.atlas;
             _map = map;
             _mapId = mapId;
             _pendingMap = -1;
@@ -754,8 +785,6 @@ namespace PokemonYellowMR.Map
                 for (int bx = 0; bx < map.w; bx++)
                 {
                     int b = blk[by * map.w + bx];
-                    bool tree = IsTreeBlock(ts, b);
-                    int layers = tree ? (_quality == 0 ? 8 : _quality == 1 ? 4 : 0) : 0;
                     for (int ty = 0; ty < 4; ty++)
                     {
                         for (int tx = 0; tx < 4; tx++)
@@ -769,8 +798,6 @@ namespace PokemonYellowMR.Map
                             bool isWater = ts.water && (tile == MapData.WaterTile || shore.Contains(tile));
                             float yTop = (isWater ? WaterTopBlocks : GroundSlabBlocks) * BaseBlock;
                             FloorQuad(verts, uvs, tris, x0, z0, t, t, yTop, u0, v0, u1, v1);
-                            if (layers > 0)
-                                TreeStack(verts, uvs, tris, x0, z0, t, u0, v0, u1, v1, layers);
                         }
                     }
                 }
@@ -789,6 +816,7 @@ namespace PokemonYellowMR.Map
         {
             var verts = new List<Vector3>();
             var uvs = new List<Vector2>();
+            var colors = new List<Color32>();
             var tris = new List<int>();
             tuftTex = new Texture2D(8, 8, TextureFormat.RGBA32, false);
             tuftTex.filterMode = FilterMode.Point;
@@ -834,16 +862,16 @@ namespace PokemonYellowMR.Map
                                 x0 = -x0 - TileSize;
                                 float xc = x0 + w / 2f;
                                 float zc = z0 + w / 2f;
-                                GrassQuad(verts, uvs, tris,
+                                GrassQuad(verts, uvs, colors, tris,
                                     new Vector3(x0, yBase, zc), new Vector3(x0 + w, yBase, zc),
                                     new Vector3(x0 + w, yBase + hgt, zc), new Vector3(x0, yBase + hgt, zc));
-                                GrassQuad(verts, uvs, tris,
+                                GrassQuad(verts, uvs, colors, tris,
                                     new Vector3(x0 + w, yBase, zc), new Vector3(x0, yBase, zc),
                                     new Vector3(x0, yBase + hgt, zc), new Vector3(x0 + w, yBase + hgt, zc));
-                                GrassQuad(verts, uvs, tris,
+                                GrassQuad(verts, uvs, colors, tris,
                                     new Vector3(xc, yBase, z0), new Vector3(xc, yBase, z0 + w),
                                     new Vector3(xc, yBase + hgt, z0 + w), new Vector3(xc, yBase + hgt, z0));
-                                GrassQuad(verts, uvs, tris,
+                                GrassQuad(verts, uvs, colors, tris,
                                     new Vector3(xc, yBase, z0 + w), new Vector3(xc, yBase, z0),
                                     new Vector3(xc, yBase + hgt, z0), new Vector3(xc, yBase + hgt, z0 + w));
                             }
@@ -855,13 +883,17 @@ namespace PokemonYellowMR.Map
             mesh.name = "MapGrass";
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateBounds();
             return mesh;
         }
 
-        static void GrassQuad(List<Vector3> verts, List<Vector2> uvs, List<int> tris,
-            Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        static readonly Color32 TuftTop = new Color32(255, 255, 255, 255);
+        static readonly Color32 TuftBottom = new Color32(204, 204, 204, 255);
+
+        static void GrassQuad(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors,
+            List<int> tris, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
         {
             int i = verts.Count;
             verts.Add(a);
@@ -872,6 +904,10 @@ namespace PokemonYellowMR.Map
             uvs.Add(new Vector2(1f, 0f));
             uvs.Add(new Vector2(1f, 1f));
             uvs.Add(new Vector2(0f, 1f));
+            colors.Add(TuftBottom);
+            colors.Add(TuftBottom);
+            colors.Add(TuftTop);
+            colors.Add(TuftTop);
             tris.Add(i);
             tris.Add(i + 1);
             tris.Add(i + 2);
@@ -930,6 +966,10 @@ namespace PokemonYellowMR.Map
                 }
                 if (bestX >= 0)
                 {
+                    _arenaX = bestX;
+                    _arenaY = bestY;
+                    _arenaW = sw;
+                    _arenaH = sh;
                     enemySpot = CellLocal(bestX + s[2], bestY + s[3]);
                     playerSpot = CellLocal(bestX + s[4], bestY + s[5]);
                     return true;
@@ -977,19 +1017,36 @@ namespace PokemonYellowMR.Map
             var shore = new HashSet<int>(MapData.ShoreTiles);
             var verts = new List<Vector3>();
             var uvs = new List<Vector2>();
+            var colors = new List<Color32>();
             var tris = new List<int>();
             Vector2 o = MapOrigin(map);
             float aw = atlas.width;
             float ah = atlas.height;
-            float eh = ExtrudeBlocks * BaseBlock;
+            bool[,] solidCell = new bool[map.w * 2, map.h * 2];
+            for (int gy = 0; gy < map.h; gy++)
+            {
+                for (int gx = 0; gx < map.w; gx++)
+                {
+                    int gb = blk[gy * map.w + gx];
+                    for (int gcy = 0; gcy < 2; gcy++)
+                    {
+                        for (int gcx = 0; gcx < 2; gcx++)
+                        {
+                            int gbl = bst[gb * 16 + (gcy * 2 + 1) * 4 + gcx * 2];
+                            bool gw = ts.water && (gbl == MapData.WaterTile || shore.Contains(gbl));
+                            solidCell[gx * 2 + gcx, gy * 2 + gcy] = !gw && !walk.Contains(gbl);
+                        }
+                    }
+                }
+            }
             float lipH = 0.05f * BaseBlock;
             for (int by = 0; by < map.h; by++)
             {
                 for (int bx = 0; bx < map.w; bx++)
                 {
                     int b = blk[by * map.w + bx];
-                    if (IsTreeBlock(ts, b))
-                        continue; // stacked sprites in the floor mesh
+                    if (IsTreeBlock(ts, b) && _quality != 2)
+                        continue; // stacked sprites in the trees mesh
                     for (int ccy = 0; ccy < 2; ccy++)
                     {
                         for (int ccx = 0; ccx < 2; ccx++)
@@ -1006,14 +1063,17 @@ namespace PokemonYellowMR.Map
                                     int tile = bst[b * 16 + (ccy * 2 + ty) * 4 + ccx * 2 + tx];
                                     if (walk.Contains(tile))
                                         continue;
+                                    int sh = SolidHeightPx(solidCell, map.w * 2, map.h * 2,
+                                        bx * 2 + ccx, by * 2 + ccy);
+                                    float cheh = sh * BaseBlock / 32f;
                                     float u0, v0, u1, v1;
                                     BlockTileUv(b, (ccy * 2 + ty) * 4 + ccx * 2 + tx, aw, ah,
                                         out u0, out v0, out u1, out v1);
                                     float x0 = o.x + (bx * 4 + ccx * 2 + tx) * TileSize;
                                     float z0 = o.y + (by * 4 + ccy * 2 + ty) * TileSize;
                                     x0 = -x0 - TileSize;
-                                    SolidBox(verts, uvs, tris, x0, z0, TileSize, TileSize,
-                                        0f, eh, u0, v0, u1, v1);
+                                    SolidBox(verts, uvs, colors, tris, x0, z0, TileSize, TileSize,
+                                        0f, cheh, u0, v0, u1, v1);
                                 }
                             }
                         }
@@ -1032,7 +1092,7 @@ namespace PokemonYellowMR.Map
                                 x0 = -x0 - TileSize;
                                 float lu0, lv0, lu1, lv1;
                                 BlockTileUv(b, ty * 4 + tx, aw, ah, out lu0, out lv0, out lu1, out lv1);
-                                SolidBox(verts, uvs, tris, x0, z0, TileSize, TileSize,
+                                SolidBox(verts, uvs, colors, tris, x0, z0, TileSize, TileSize,
                                     0f, lipH, lu0, lv0, lu1, lv1);
                             }
                         }
@@ -1043,12 +1103,18 @@ namespace PokemonYellowMR.Map
             mesh.name = "MapSolids";
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateBounds();
             return mesh;
         }
 
-        void SolidBox(List<Vector3> verts, List<Vector2> uvs, List<int> tris,
+        static readonly Color32 ShadeTop = new Color32(255, 255, 255, 255);
+        static readonly Color32 ShadeSouth = new Color32(191, 191, 191, 255);
+        static readonly Color32 ShadeSide = new Color32(179, 179, 179, 255);
+        static readonly Color32 ShadeNorth = new Color32(153, 153, 153, 255);
+
+        void SolidBox(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris,
             float x0, float z0, float w, float d, float y0, float y1,
             float u0, float v0, float u1, float v1)
         {
@@ -1057,36 +1123,39 @@ namespace PokemonYellowMR.Map
             float ym = (y0 + y1) / 2f;
             // Top, then four sides (bottom never seen). Each side wears
             // the tile twice, stacked, so pixels stay square at any height.
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, ShadeTop, u0, v0, u1, v1,
                 new Vector3(x0, y1, z1), new Vector3(x1, y1, z1),
                 new Vector3(x1, y1, z0), new Vector3(x0, y1, z0));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            Color32 sideEW = ShadeSide;
+            Color32 sideS = ShadeSouth;
+            Color32 sideN = ShadeNorth;
+            SolidQuad(verts, uvs, colors, tris, sideEW, u0, v0, u1, v1,
                 new Vector3(x1, y0, z1), new Vector3(x1, y0, z0),
                 new Vector3(x1, ym, z0), new Vector3(x1, ym, z1));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideEW, u0, v0, u1, v1,
                 new Vector3(x1, ym, z1), new Vector3(x1, ym, z0),
                 new Vector3(x1, y1, z0), new Vector3(x1, y1, z1));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideEW, u0, v0, u1, v1,
                 new Vector3(x0, y0, z0), new Vector3(x0, y0, z1),
                 new Vector3(x0, ym, z1), new Vector3(x0, ym, z0));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideEW, u0, v0, u1, v1,
                 new Vector3(x0, ym, z0), new Vector3(x0, ym, z1),
                 new Vector3(x0, y1, z1), new Vector3(x0, y1, z0));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideS, u0, v0, u1, v1,
                 new Vector3(x0, y0, z1), new Vector3(x1, y0, z1),
                 new Vector3(x1, ym, z1), new Vector3(x0, ym, z1));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideS, u0, v0, u1, v1,
                 new Vector3(x0, ym, z1), new Vector3(x1, ym, z1),
                 new Vector3(x1, y1, z1), new Vector3(x0, y1, z1));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideN, u0, v0, u1, v1,
                 new Vector3(x1, y0, z0), new Vector3(x0, y0, z0),
                 new Vector3(x0, ym, z0), new Vector3(x1, ym, z0));
-            SolidQuad(verts, uvs, tris, u0, v0, u1, v1,
+            SolidQuad(verts, uvs, colors, tris, sideN, u0, v0, u1, v1,
                 new Vector3(x1, ym, z0), new Vector3(x0, ym, z0),
                 new Vector3(x0, y1, z0), new Vector3(x1, y1, z0));
         }
 
-        void SolidQuad(List<Vector3> verts, List<Vector2> uvs, List<int> tris,
+        void SolidQuad(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris, Color32 shade,
             float u0, float v0, float u1, float v1,
             Vector3 a, Vector3 b, Vector3 c, Vector3 d)
         {
@@ -1099,12 +1168,29 @@ namespace PokemonYellowMR.Map
             uvs.Add(new Vector2(u1, v0));
             uvs.Add(new Vector2(u1, v1));
             uvs.Add(new Vector2(u0, v1));
+            colors.Add(shade);
+            colors.Add(shade);
+            colors.Add(shade);
+            colors.Add(shade);
             tris.Add(i);
             tris.Add(i + 1);
             tris.Add(i + 2);
             tris.Add(i);
             tris.Add(i + 2);
             tris.Add(i + 3);
+        }
+
+        static int SolidHeightPx(bool[,] solidCell, int w, int h, int cx, int cy)
+        {
+            bool n = cy > 0 && solidCell[cx, cy - 1];
+            bool s = cy < h - 1 && solidCell[cx, cy + 1];
+            bool wSide = cx > 0 && solidCell[cx - 1, cy];
+            bool e = cx < w - 1 && solidCell[cx + 1, cy];
+            if (!n && !s && !wSide && !e)
+                return 10;
+            if (!n)
+                return 20;
+            return 16;
         }
 
         static void BlockTileUv(int b, int i, float aw, float ah,
@@ -1308,6 +1394,7 @@ namespace PokemonYellowMR.Map
             Texture2D tuftTex;
             entry.grass = BuildGrassMesh(map, ts, blk, bst, walk, px, palGrass, out tuftTex);
             entry.tuftTex = tuftTex;
+            entry.trees = BuildTreesMesh(map, ts, blk, bst, atlas);
             _cache[key] = entry;
             _cacheOrder.Enqueue(key);
             while (_cacheOrder.Count > CacheMax)
@@ -1323,6 +1410,7 @@ namespace PokemonYellowMR.Map
                     Destroy(e.atlas);
                     Destroy(e.grass);
                     Destroy(e.tuftTex);
+                    Destroy(e.trees);
                 }
             }
             return entry;
@@ -1351,6 +1439,7 @@ namespace PokemonYellowMR.Map
                 Destroy(kv.Value.atlas);
                 Destroy(kv.Value.grass);
                 Destroy(kv.Value.tuftTex);
+                Destroy(kv.Value.trees);
             }
             _cache.Clear();
             _cacheOrder.Clear();
@@ -1454,8 +1543,9 @@ namespace PokemonYellowMR.Map
             tris.Add(i + 3);
         }
 
-        void TreeStack(List<Vector3> verts, List<Vector2> uvs, List<int> tris,
-            float x0, float z0, float t, float u0, float v0, float u1, float v1, int layers)
+        void TreeStack(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors,
+            List<int> tris, float x0, float z0, float t,
+            float u0, float v0, float u1, float v1, int layers)
         {
             float baseY = GroundTopY();
             float h = TreeHeightBlocks * BaseBlock;
@@ -1464,8 +1554,70 @@ namespace PokemonYellowMR.Map
                 float y = baseY + (l + 0.5f) / layers * h;
                 float vt = v1 - (v1 - v0) * l / layers;
                 float vb = v1 - (v1 - v0) * (l + 1) / layers;
-                FloorQuad(verts, uvs, tris, x0, z0, t, t, y, u0, vb, u1, vt);
+                int vi = verts.Count;
+                verts.Add(new Vector3(x0, y, z0));
+                verts.Add(new Vector3(x0 + t, y, z0));
+                verts.Add(new Vector3(x0 + t, y, z0 + t));
+                verts.Add(new Vector3(x0, y, z0 + t));
+                uvs.Add(new Vector2(u0, vt));
+                uvs.Add(new Vector2(u1, vt));
+                uvs.Add(new Vector2(u1, vb));
+                uvs.Add(new Vector2(u0, vb));
+                colors.Add(new Color32(255, 255, 255, 255));
+                colors.Add(new Color32(255, 255, 255, 255));
+                colors.Add(new Color32(255, 255, 255, 255));
+                colors.Add(new Color32(255, 255, 255, 255));
+                tris.Add(vi);
+                tris.Add(vi + 2);
+                tris.Add(vi + 1);
+                tris.Add(vi);
+                tris.Add(vi + 3);
+                tris.Add(vi + 2);
             }
+        }
+
+        Mesh BuildTreesMesh(MapEntry map, TilesetEntry ts, byte[] blk, byte[] bst, Texture2D atlas)
+        {
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var colors = new List<Color32>();
+            var tris = new List<int>();
+            float t = TileSize;
+            Vector2 o = MapOrigin(map);
+            float aw = atlas.width;
+            float ah = atlas.height;
+            for (int by = 0; by < map.h; by++)
+            {
+                for (int bx = 0; bx < map.w; bx++)
+                {
+                    int b = blk[by * map.w + bx];
+                    if (!IsTreeBlock(ts, b))
+                        continue;
+                    int layers = _quality == 0 ? 8 : _quality == 1 ? 4 : 0;
+                    if (layers <= 0)
+                        continue;
+                    for (int ty = 0; ty < 4; ty++)
+                    {
+                        for (int tx = 0; tx < 4; tx++)
+                        {
+                            float u0, v0, u1, v1;
+                            BlockTileUv(b, ty * 4 + tx, aw, ah, out u0, out v0, out u1, out v1);
+                            float x0 = o.x + (bx * 4 + tx) * t;
+                            float z0 = o.y + (by * 4 + ty) * t;
+                            x0 = -x0 - t;
+                            TreeStack(verts, uvs, colors, tris, x0, z0, t, u0, v0, u1, v1, layers);
+                        }
+                    }
+                }
+            }
+            var mesh = new Mesh();
+            mesh.name = "MapTrees";
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         Mesh BuildBlobsMesh(MapEntry map, byte[] blk, byte[] bst, HashSet<int> walk)
@@ -1765,6 +1917,10 @@ namespace PokemonYellowMR.Map
         void HandleBattleStart(bool wild)
         {
             _battleOn = true;
+            Vector3 es;
+            Vector3 ps;
+            if (FindArena(out es, out ps))
+                SetArenaClip(true);
             _winnerSide = -1;
             _endT = 0f;
             var b = _bridge != null ? _bridge.Current.battle : new MapBridge.BattleState();
@@ -1805,8 +1961,31 @@ namespace PokemonYellowMR.Map
             Debug.Log("[MapMode] battle stage down");
         }
 
+        void SetArenaClip(bool on)
+        {
+            if (on && _arenaX < 0)
+                return;
+            Vector3 a = CellLocal(_arenaX - 2, _arenaY - 2);
+            Vector3 b = CellLocal(_arenaX + _arenaW + 2, _arenaY + _arenaH + 2);
+            var rect = new Vector4(Mathf.Min(a.x, b.x), Mathf.Min(a.z, b.z),
+                Mathf.Max(a.x, b.x), Mathf.Max(a.z, b.z));
+            foreach (MeshFilter f in new MeshFilter[] { _solidFilter, _grassFilter, _treeFilter })
+            {
+                if (f == null)
+                    continue;
+                var mr = f.GetComponent<MeshRenderer>();
+                if (mr == null || mr.material == null)
+                    continue;
+                mr.material.SetFloat("_ArenaOn", on ? 1f : 0f);
+                if (on)
+                    mr.material.SetVector("_ArenaRect", rect);
+            }
+        }
+
         void TeardownBattle()
         {
+            SetArenaClip(false);
+            _arenaX = -1;
             _battleOn = false;
             _endT = 0f;
             _winnerSide = -1;
@@ -1885,13 +2064,6 @@ namespace PokemonYellowMR.Map
             _prevEnemyHp = b.enemyHp;
             UpdateHpBar(0, b.playerHp, b.playerMax);
             UpdateHpBar(1, b.enemyHp, b.enemyMax);
-            if (Camera.main != null)
-            {
-                if (_playerFig != null)
-                    FaceToward(_playerFig.transform, Camera.main.transform.position);
-                if (_enemyFig != null)
-                    FaceToward(_enemyFig.transform, Camera.main.transform.position);
-            }
             UpdateLunges();
         }
 
@@ -1928,7 +2100,6 @@ namespace PokemonYellowMR.Map
                 enemySpot = anchor + new Vector3(0f, 0f, -BaseBlock);
             }
             fig.transform.localPosition = side == 0 ? playerSpot : enemySpot;
-            _figH[side] = side == 0 ? 0.30f : 0.34f;
             BuildHpBar(side, fig);
         }
 
@@ -1940,14 +2111,36 @@ namespace PokemonYellowMR.Map
             MonPic pic = back ? mon.back : mon.front;
             if (pic == null || pic.w <= 0)
                 return null;
-            Texture2D tex = MonTexture(species, back);
-            if (tex == null)
+            byte[] shades = MapData.Decode(pic.px);
+            float voxM = 0.0125f;
+            Mesh mesh = MonVoxel.BuildMesh(shades,
+                PaperMask(shades, pic.w, pic.h, back), pic.w, pic.h,
+                MapData.CgbColors(mon.pal), voxM);
+            if (mesh == null)
                 return null;
-            float wM = pic.w * 0.0075f;
-            float hM = pic.h * 0.0075f;
-            _figH[back ? 0 : 1] = hM;
-            return BuildBillboard(tex, wM, hM, wM * 0.9f,
-                back ? "PlayerMon" : "EnemyMon", true);
+            var root = new GameObject(back ? "PlayerMon" : "EnemyMon");
+            var art = new GameObject("Art");
+            art.transform.SetParent(root.transform, false);
+            var filter = art.AddComponent<MeshFilter>();
+            filter.mesh = mesh;
+            var renderer = art.AddComponent<MeshRenderer>();
+            var mat = new Material(Shader.Find("Standard"));
+            mat.color = Color.white;
+            mat.SetFloat("_Glossiness", 0.25f);
+            renderer.material = mat;
+            float wM = pic.w * voxM;
+            var blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            blob.name = "Blob";
+            blob.transform.SetParent(root.transform, false);
+            blob.transform.localPosition = new Vector3(0f, 0.004f, 0f);
+            blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            blob.transform.localScale = new Vector3(wM * 0.9f, wM * 0.9f, 1f);
+            Destroy(blob.GetComponent<Collider>());
+            var bm = new Material(Shader.Find("Unlit/Transparent"));
+            bm.mainTexture = BlobTexture();
+            bm.color = new Color(0f, 0f, 0f, 0.38f);
+            blob.GetComponent<MeshRenderer>().material = bm;
+            return root;
         }
 
         void BuildHpBar(int side, GameObject fig)
@@ -1994,8 +2187,9 @@ namespace PokemonYellowMR.Map
             if (bar == null || fig == null || fg == null)
                 return;
             float pct = max > 0 ? Mathf.Clamp01((float)hp / max) : 0f;
+            Bounds b = FigureBounds(fig);
             bar.transform.localPosition = fig.transform.localPosition +
-                                          new Vector3(0f, _figH[side] + 0.09f, 0f);
+                                          new Vector3(0f, b.size.y + 0.09f, 0f);
             Camera head = Camera.main;
             if (head != null)
                 FaceToward(bar.transform, head.transform.position);

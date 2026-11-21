@@ -25,6 +25,10 @@ namespace PokemonYellowMR.MR
         MeshRenderer _plate;
         GameObject _cursor;
         Collider _collider;
+        float _cooldownUntil;
+        float _flashT;
+        bool _wasInside;
+        bool _hover;
 
         public static Button3D Create(Transform parent, Vector3 localPos, Vector3 size,
             string text, Color color, bool leftAlign = false)
@@ -97,7 +101,8 @@ namespace PokemonYellowMR.MR
 
         public void SetHover(bool hover)
         {
-            if (_plate != null)
+            _hover = hover;
+            if (_flashT <= 0f && _plate != null)
                 _plate.material.color = hover ? PlateHover : PlateColor;
             if (_cursor != null)
                 _cursor.SetActive(hover);
@@ -107,6 +112,55 @@ namespace PokemonYellowMR.MR
         {
             if (OnTapAction != null)
                 OnTapAction();
+        }
+
+        public void TryFire()
+        {
+            if (Time.unscaledTime < _cooldownUntil)
+                return;
+            _cooldownUntil = Time.unscaledTime + 0.4f;
+            _flashT = 0.15f;
+            Tap();
+        }
+
+        public void PokeCheck(Vector3 tipWorld, bool canFire)
+        {
+            if (_collider == null || !gameObject.activeInHierarchy)
+            {
+                _wasInside = false;
+                return;
+            }
+            Vector3 local = transform.InverseTransformPoint(tipWorld);
+            Vector3 half = _plate != null
+                ? _plate.transform.localScale * 0.5f
+                : new Vector3(0.05f, 0.03f, 0.02f);
+            bool inside = Mathf.Abs(local.x) <= half.x + 0.01f &&
+                          Mathf.Abs(local.y) <= half.y + 0.01f &&
+                          Mathf.Abs(local.z) <= half.z + 0.03f;
+            if (inside && !_wasInside && canFire)
+                TryFire();
+            _wasInside = inside;
+        }
+
+        void Update()
+        {
+            if (_flashT <= 0f)
+                return;
+            _flashT -= Time.unscaledDeltaTime;
+            if (_plate == null)
+                return;
+            if (_flashT > 0f)
+            {
+                var t = _plate.transform;
+                t.localPosition = new Vector3(t.localPosition.x, t.localPosition.y, 0.004f);
+                _plate.material.color = new Color(0.75f, 0.70f, 0.55f);
+            }
+            else
+            {
+                var t = _plate.transform;
+                t.localPosition = new Vector3(t.localPosition.x, t.localPosition.y, 0f);
+                _plate.material.color = _hover ? PlateHover : PlateColor;
+            }
         }
 
         public Collider Collider => _collider;

@@ -234,6 +234,11 @@ namespace PokemonYellowMR.Emulator
             ScreenTexture = new Texture2D(core.ScreenWidth, core.ScreenHeight,
                 TextureFormat.RGBA32, false);
             ScreenTexture.filterMode = FilterMode.Point;
+            var blank = new Color32[core.ScreenWidth * core.ScreenHeight];
+            for (int i = 0; i < blank.Length; i++)
+                blank[i] = new Color32(0, 0, 0, 255);
+            ScreenTexture.SetPixels32(blank);
+            ScreenTexture.Apply(false);
             SetState(BootState.Running, save != null ? "Save loaded." : "New game.");
             _messages.Show(custom ? RomLoader.CustomModLabel + " \u2014 booting." :
                 "Pok\u00e9mon Yellow verified \u2014 booting.", persistent: false);

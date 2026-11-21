@@ -18,6 +18,8 @@ namespace PokemonYellowMR.Companion
         static readonly Color32 BodyYellow = new Color32(255, 255, 0, 255);
         static readonly Color32 ShadeOrange = new Color32(230, 115, 0, 255);
         static readonly Color32 OutlineBlack = new Color32(25, 25, 25, 255);
+        static readonly Color32 CheekRed = new Color32(232, 50, 50, 255);
+        static readonly Color32 EyeWhite = new Color32(245, 245, 245, 255);
 
         public static GameObject Build()
         {
@@ -116,6 +118,8 @@ namespace PokemonYellowMR.Companion
             {
                 case 'O': return ShadeOrange;
                 case 'K': return OutlineBlack;
+                case 'R': return CheekRed;
+                case 'W': return EyeWhite;
                 default: return BodyYellow;
             }
         }

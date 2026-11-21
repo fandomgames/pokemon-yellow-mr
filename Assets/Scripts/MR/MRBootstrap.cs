@@ -31,7 +31,7 @@ namespace PokemonYellowMR.MR
             saves.Initialize(messages);
 
             gameObject.AddComponent<PinchInput>();
-            new GameObject("Hands").AddComponent<HandVisuals>();
+            var hands = new GameObject("Hands").AddComponent<HandVisuals>();
 
             _runner = new GameObject("Emulator").AddComponent<EmulatorRunner>();
             _runner.Initialize(saves, messages);
@@ -47,6 +47,7 @@ namespace PokemonYellowMR.MR
             mapBridge.Initialize(_runner);
             var mapMode = new GameObject("MapMode").AddComponent<MapMode>();
             mapMode.Initialize(mapBridge, _runner);
+            hands.BindMapMode(mapMode);
 
             var menu = new GameObject("PauseMenu").AddComponent<PauseMenu>();
             menu.Initialize(_runner, saves, window, mapMode);

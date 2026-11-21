@@ -95,7 +95,8 @@ namespace PokemonYellowMR.Editor
                 "Unlit/Transparent",
                 "Custom/DepthOnly",
                 "Custom/BillboardOnTop",
-                "Custom/BubbleInk"
+                "Custom/BubbleInk",
+                "Custom/AtlasVC"
             };
             var gfx = AssetDatabase.LoadAssetAtPath<GraphicsSettings>(
                 "ProjectSettings/GraphicsSettings.asset");

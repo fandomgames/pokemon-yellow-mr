@@ -65,6 +65,11 @@ namespace PokemonYellowMR.Inputs
             Vector3 _rayO;
             Vector3 _rayD = Vector3.forward;
             bool _rayValid;
+            Vector3 _fPinch;
+            bool _fPinchInit;
+            Vector3 _fRayO;
+            Vector3 _fRayD = Vector3.forward;
+            bool _fRayInit;
             float _downTime;
             Vector3 _downPoint;
 
@@ -83,6 +88,43 @@ namespace PokemonYellowMR.Inputs
                 o = _rayO;
                 d = _rayD;
                 return _rayValid;
+            }
+
+            void SetPinch(Vector3 raw)
+            {
+                if (!_fPinchInit)
+                {
+                    _fPinch = raw;
+                    _fPinchInit = true;
+                }
+                else
+                {
+                    float k = 1f - Mathf.Exp(-20f * Time.unscaledDeltaTime);
+                    _fPinch = Vector3.Lerp(_fPinch, raw, k);
+                }
+                PinchPoint = _fPinch;
+            }
+
+            void SetRay(Vector3 o, Vector3 d)
+            {
+                Vector3 dn = d.sqrMagnitude > 1e-8f ? d.normalized : Vector3.forward;
+                if (!_fRayInit)
+                {
+                    _fRayO = o;
+                    _fRayD = dn;
+                    _fRayInit = true;
+                }
+                else
+                {
+                    float dt = Time.unscaledDeltaTime;
+                    float ko = 1f - Mathf.Exp(-20f * dt);
+                    float kd = 1f - Mathf.Exp(-12f * dt);
+                    _fRayO = Vector3.Lerp(_fRayO, o, ko);
+                    Vector3 nd = Vector3.Lerp(_fRayD, dn, kd);
+                    _fRayD = nd.sqrMagnitude > 1e-8f ? nd.normalized : dn;
+                }
+                _rayO = _fRayO;
+                _rayD = _fRayD;
             }
 
             public void UpdateState(XRHandSubsystem sys)
@@ -108,6 +150,8 @@ namespace PokemonYellowMR.Inputs
                     strength = 0f;
                     HasPose = false;
                     _rayValid = false;
+                    _fPinchInit = false;
+                    _fRayInit = false;
                 }
 
                 Strength = strength;
@@ -149,7 +193,7 @@ namespace PokemonYellowMR.Inputs
 
                     float dist = Vector3.Distance(ip.position, tp.position);
                     strength = Mathf.Clamp01(1f - (dist - 0.02f) / 0.06f);
-                    PinchPoint = (ip.position + tp.position) * 0.5f;
+                    SetPinch((ip.position + tp.position) * 0.5f);
                     HasPose = true;
 
                     // Pointing ray: palm -> index tip.
@@ -157,15 +201,12 @@ namespace PokemonYellowMR.Inputs
                     Pose pp;
                     if (palm.TryGetPose(out pp))
                     {
-                        _rayO = ip.position;
-                        Vector3 d = ip.position - pp.position;
-                        _rayD = d.sqrMagnitude > 1e-8f ? d.normalized : HeadForward();
+                        SetRay(ip.position, ip.position - pp.position);
                         _rayValid = true;
                     }
                     else
                     {
-                        _rayO = PinchPoint;
-                        _rayD = HeadForward();
+                        SetRay(PinchPoint, HeadForward());
                         _rayValid = true;
                     }
                     return true;
@@ -199,9 +240,8 @@ namespace PokemonYellowMR.Inputs
                     if (dev.TryGetFeatureValue(CommonUsages.devicePosition, out pos) &&
                         dev.TryGetFeatureValue(CommonUsages.deviceRotation, out rot))
                     {
-                        PinchPoint = pos;
-                        _rayO = pos;
-                        _rayD = rot * Vector3.forward;
+                        SetPinch(pos);
+                        SetRay(pos, rot * Vector3.forward);
                         HasPose = true;
                         _rayValid = true;
                     }
