@@ -61,6 +61,14 @@ namespace PokemonYellowMR.Inputs
             public bool UpThisFrame;
             public bool TappedThisFrame;
             public bool HasPose;
+            /// <summary>
+            /// Unfiltered poke point: index fingertip when hand-tracked,
+            /// a point just ahead of the controller otherwise. Buttons poke
+            /// with this, not the thumb-index midpoint (PinchPoint), which
+            /// sits several cm behind the fingertip in a pointing pose.
+            /// </summary>
+            public Vector3 PokePoint;
+            public bool HasPokePoint;
 
             Vector3 _rayO;
             Vector3 _rayD = Vector3.forward;
@@ -149,6 +157,7 @@ namespace PokemonYellowMR.Inputs
                 {
                     strength = 0f;
                     HasPose = false;
+                    HasPokePoint = false;
                     _rayValid = false;
                     _fPinchInit = false;
                     _fRayInit = false;
@@ -195,6 +204,8 @@ namespace PokemonYellowMR.Inputs
                     strength = Mathf.Clamp01(1f - (dist - 0.02f) / 0.06f);
                     SetPinch((ip.position + tp.position) * 0.5f);
                     HasPose = true;
+                    PokePoint = ip.position;
+                    HasPokePoint = true;
 
                     // Pointing ray: palm -> index tip.
                     XRHandJoint palm = hand.GetJoint(XRHandJointID.Palm);
@@ -243,11 +254,14 @@ namespace PokemonYellowMR.Inputs
                         SetPinch(pos);
                         SetRay(pos, rot * Vector3.forward);
                         HasPose = true;
+                        PokePoint = pos + rot * new Vector3(0f, -0.01f, 0.05f);
+                        HasPokePoint = true;
                         _rayValid = true;
                     }
                     else
                     {
                         HasPose = false;
+                        HasPokePoint = false;
                         _rayValid = false;
                     }
                     return true;

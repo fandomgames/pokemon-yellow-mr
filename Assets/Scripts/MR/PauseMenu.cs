@@ -59,6 +59,7 @@ namespace PokemonYellowMR.MR
         bool _gripPrev;
 
         bool _open;
+        int _openedFrame = -1;
         float[] _rates = new float[] { 72f };
         int _rateIdx;
         readonly float[] _scales = new float[] { 0.7f, 1.0f, 1.3f };
@@ -297,6 +298,9 @@ namespace PokemonYellowMR.MR
                 _runner.Paused = open;
             if (open)
             {
+                // The pinch that pressed the window's MENU button is still
+                // "down this frame": never let it also tap a menu row.
+                _openedFrame = Time.frameCount;
                 Place();
                 _selected = 0;
                 _navHeldY = 0;
@@ -468,7 +472,8 @@ namespace PokemonYellowMR.MR
                 if (hit != null)
                 {
                     hit.SetHover(true);
-                    if (h.DownThisFrame && Time.unscaledTime >= _tapCooldownUntil)
+                    if (h.DownThisFrame && Time.frameCount != _openedFrame &&
+                        Time.unscaledTime >= _tapCooldownUntil)
                     {
                         _tapCooldownUntil = Time.unscaledTime + 0.4f;
                         int idx = _buttons.IndexOf(hit);

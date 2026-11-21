@@ -23,6 +23,10 @@ namespace PokemonYellowMR.Inputs
         EmulatorRunner _runner;
         CartridgeWindow _window;
         readonly bool[] _gb = new bool[8];
+        bool _rawTrigPrev;
+        bool _rawAPrev;
+        bool _swallowTrig;
+        bool _swallowA;
 
         public void Initialize(EmulatorRunner runner, CartridgeWindow window)
         {
@@ -80,6 +84,24 @@ namespace PokemonYellowMR.Inputs
                 if (dev.TryGetFeatureValue(CommonUsages.secondaryButton, out sb))
                     bBtn = sb;
             }
+
+            // A trigger/A press that starts on a window button (MENU/MAP)
+            // belongs to the button: keep it out of the game until released.
+            bool aiming = _window != null && _window.ControllerAimingAtButton(true);
+            if (trig && !_rawTrigPrev && aiming)
+                _swallowTrig = true;
+            if (aBtn && !_rawAPrev && aiming)
+                _swallowA = true;
+            if (!trig)
+                _swallowTrig = false;
+            if (!aBtn)
+                _swallowA = false;
+            _rawTrigPrev = trig;
+            _rawAPrev = aBtn;
+            if (_swallowTrig)
+                trig = false;
+            if (_swallowA)
+                aBtn = false;
 
             // Keyboard mirror.
             bool kUp = UnityEngine.Input.GetKey(KeyCode.UpArrow);

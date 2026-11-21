@@ -24,6 +24,12 @@ namespace PokemonYellowMR.MR
         const float FrameT = 0.009f;
         const float NearGrabR = 0.11f;
         const float NearTapR = 0.05f;
+        // Pinch-on-button radius. Tighter than NearTapR: the buttons sit on
+        // the frame, and a frame grab right beside one must not fire it.
+        const float NearButtonR = 0.02f;
+        // Seated-on-frame window buttons (meters, real size).
+        static readonly Vector3 WinBtnSize = new Vector3(0.06f, 0.026f, 0.012f);
+        const float WinBtnGap = 0.012f;
         const float FarRayM = 10f;
         const float ToWindowF = 2.0f;
         const float ToCartF = 1.3f;
@@ -58,8 +64,8 @@ namespace PokemonYellowMR.MR
         TextMesh _statusLabel;
         Button3D _menuButton;
         Button3D _mapButton;
-        bool _confPrevA;
-        bool _confPrevTrig;
+        readonly bool[] _confPrevA = new bool[2];
+        readonly bool[] _confPrevTrig = new bool[2];
         GameObject _hintLabel;
         Texture2D _boundTexture;
 
@@ -504,7 +510,7 @@ namespace PokemonYellowMR.MR
             _statusLabel.alignment = TextAlignment.Center;
             _statusLabel.color = new Color(0.7f, 0.9f, 0.7f);
 
-            Vector3 btnSize = new Vector3(0.07f, 0.035f, 0.02f);
+            Vector3 btnSize = WinBtnSize;
             _menuButton = Button3D.Create(transform, Vector3.zero, btnSize,
                 "MENU", Color.white);
             _menuButton.OnTapAction = () =>
@@ -538,10 +544,16 @@ namespace PokemonYellowMR.MR
         void LayoutChrome()
         {
             float winH = _winSize * _baseFh / _baseFw;
-            _menuButton.transform.localPosition =
-                new Vector3(_winSize / 2f - 0.10f, winH / 2f - 0.05f, 0.03f);
+            // Seated on top of the frame, right end: the border (4mm) rests
+            // on the frame's top edge, so nothing covers the game screen.
+            // z = 0 keeps them in the frame plane (they used to sit at
+            // +0.03, behind the screen, with depth-ignoring labels on top).
+            float bw = WinBtnSize.x + 0.008f;
+            float by = winH / 2f + 0.004f + WinBtnSize.y / 2f;
+            float menuX = _winSize / 2f - bw / 2f;
+            _menuButton.transform.localPosition = new Vector3(menuX, by, 0f);
             _mapButton.transform.localPosition =
-                new Vector3(_winSize / 2f - 0.10f, winH / 2f - 0.115f, 0.03f);
+                new Vector3(menuX - bw - WinBtnGap, by, 0f);
             _handleKnob.transform.localPosition =
                 new Vector3(_winSize / 2f, -winH / 2f, 0f);
             _statusLabel.transform.localPosition =
@@ -908,63 +920,90 @@ namespace PokemonYellowMR.MR
         {
             if (!IsWindow || PinchInput.I == null)
                 return;
-            PokeOne(_menuButton, PinchInput.I.Left);
-            PokeOne(_menuButton, PinchInput.I.Right);
-            PokeOne(_mapButton, PinchInput.I.Left);
-            PokeOne(_mapButton, PinchInput.I.Right);
+            PokeOne(_menuButton, PinchInput.I.Left, 0);
+            PokeOne(_menuButton, PinchInput.I.Right, 1);
+            PokeOne(_mapButton, PinchInput.I.Left, 0);
+            PokeOne(_mapButton, PinchInput.I.Right, 1);
         }
 
-        void PokeOne(Button3D btn, PinchInput.HandState hand)
+        void PokeOne(Button3D btn, PinchInput.HandState hand, int idx)
         {
-            if (btn == null || !hand.HasPose)
+            if (btn == null)
                 return;
-            btn.PokeCheck(hand.PinchPoint, !hand.IsPinching);
+            if (!hand.HasPokePoint)
+            {
+                btn.PokeReset(idx);
+                return;
+            }
+            // While pinching, the pinch path owns the press (fired on down).
+            btn.PokeCheck(idx, hand.PokePoint, !hand.IsPinching);
         }
 
+        /// <summary>
+        /// Controller confirm: while that controller's ray hovers MENU/MAP,
+        /// a fresh trigger pull or face button (A right, X left) fires it at
+        /// once. Each side checks only its own ray.
+        /// </summary>
         void UpdateButtonConfirm()
         {
             if (!IsWindow || PinchInput.I == null)
                 return;
-            var dev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(
-                UnityEngine.XR.XRNode.RightHand);
-            bool a = false;
-            bool t = false;
-            bool bv;
-            float fv;
-            if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bv) && bv)
-                a = true;
-            if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bv) && bv)
-                t = true;
-            else if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out fv) && fv > 0.6f)
-                t = true;
-            if ((a && !_confPrevA) || (t && !_confPrevTrig))
-            {
-                ConfirmOne(_menuButton);
-                ConfirmOne(_mapButton);
-            }
-            _confPrevA = a;
-            _confPrevTrig = t;
+            ConfirmSide(UnityEngine.XR.XRNode.LeftHand, PinchInput.I.Left, 0);
+            ConfirmSide(UnityEngine.XR.XRNode.RightHand, PinchInput.I.Right, 1);
         }
 
-        void ConfirmOne(Button3D btn)
+        void ConfirmSide(UnityEngine.XR.XRNode node, PinchInput.HandState hand, int idx)
         {
-            if (btn == null || PinchInput.I == null)
-                return;
-            foreach (var hand in new PinchInput.HandState[] { PinchInput.I.Left, PinchInput.I.Right })
+            var dev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(node);
+            bool a = false;
+            bool t = false;
+            if (dev.isValid)
             {
-                if (RayHit(btn.Collider, hand))
-                {
-                    btn.TryFire();
-                    return;
-                }
+                bool bv;
+                float fv;
+                if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bv) && bv)
+                    a = true;
+                if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bv) && bv)
+                    t = true;
+                else if (dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out fv) && fv > 0.6f)
+                    t = true;
             }
+            if ((a && !_confPrevA[idx]) || (t && !_confPrevTrig[idx]))
+            {
+                Button3D hit = ButtonUnderRay(hand);
+                if (hit != null)
+                    hit.TryFire();
+            }
+            _confPrevA[idx] = a;
+            _confPrevTrig[idx] = t;
+        }
+
+        Button3D ButtonUnderRay(PinchInput.HandState hand)
+        {
+            if (_menuButton != null && RayHit(_menuButton.Collider, hand))
+                return _menuButton;
+            if (_mapButton != null && RayHit(_mapButton.Collider, hand))
+                return _mapButton;
+            return null;
+        }
+
+        /// <summary>
+        /// True while this side's controller ray is on MENU/MAP. Controller
+        /// input uses it so the trigger/A that presses a window button is
+        /// not also sent to the game as GB A/B.
+        /// </summary>
+        public bool ControllerAimingAtButton(bool right)
+        {
+            if (!IsWindow || PinchInput.I == null)
+                return false;
+            return ButtonUnderRay(right ? PinchInput.I.Right : PinchInput.I.Left) != null;
         }
 
         bool TryFireButton(Button3D btn, PinchInput.HandState hand)
         {
             if (btn == null || !btn.gameObject.activeInHierarchy)
                 return false;
-            if (NearHit(btn.Collider, hand.PinchPoint, NearTapR) ||
+            if (NearHit(btn.Collider, hand.PinchPoint, NearButtonR) ||
                 RayHit(btn.Collider, hand))
             {
                 btn.TryFire();
@@ -1368,9 +1407,9 @@ namespace PokemonYellowMR.MR
             if (!IsWindow)
                 return;
             if (_menuButton != null)
-                _menuButton.SetHover(ButtonHovered(_menuButton));
+                _menuButton.SetHover(_menuButton.PokeNear || ButtonHovered(_menuButton));
             if (_mapButton != null)
-                _mapButton.SetHover(ButtonHovered(_mapButton));
+                _mapButton.SetHover(_mapButton.PokeNear || ButtonHovered(_mapButton));
         }
 
         bool ButtonHovered(Button3D button)

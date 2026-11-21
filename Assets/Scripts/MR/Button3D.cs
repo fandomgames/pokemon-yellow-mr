@@ -20,15 +20,33 @@ namespace PokemonYellowMR.MR
         static readonly Color BorderColor = new Color(0.09f, 0.09f, 0.14f);
         static readonly Color TextColor = new Color(0.08f, 0.08f, 0.12f);
         static readonly Color CursorColor = new Color(0.85f, 0.12f, 0.15f);
+        // Game Boy light green: unmistakable "it fired" against cream/yellow.
+        static readonly Color PressColor = new Color(0.55f, 0.74f, 0.06f);
+
+        const float FireCooldown = 0.5f;
+        const float PressTime = 0.22f;
+        const float PokeMarginXY = 0.012f; // forgiving edges for a fingertip
+        const float PokeArmZ = 0.004f;     // fire plane, just in front of the face
+        const float PokeDepthZ = 0.05f;    // how far through still counts
+        const float PokeHoverZ = 0.06f;    // fingertip this close = hover
 
         TextMesh _label;
         MeshRenderer _plate;
         GameObject _cursor;
         Collider _collider;
+        Vector3 _size;
+        Vector3 _plateBase;
+        Vector3 _labelBase;
+        Vector3 _cursorBase;
         float _cooldownUntil;
         float _flashT;
-        bool _wasInside;
         bool _hover;
+        // Per-hand poke state (0 = left, 1 = right). One shared flag let
+        // the idle hand reset it every frame, so a fingertip resting in
+        // the button re-fired it every cooldown.
+        readonly float[] _prevZ = new float[2];
+        readonly bool[] _prevValid = new bool[2];
+        readonly bool[] _pokeNear = new bool[2];
 
         public static Button3D Create(Transform parent, Vector3 localPos, Vector3 size,
             string text, Color color, bool leftAlign = false)
@@ -58,6 +76,7 @@ namespace PokemonYellowMR.MR
             plate.layer = CartridgeWindow.InteractableLayer;
 
             var b = go.AddComponent<Button3D>();
+            b._size = size;
             b._plate = plate.GetComponent<MeshRenderer>();
             var m = new Material(Shader.Find("Standard"));
             m.color = PlateColor;
@@ -90,6 +109,9 @@ namespace PokemonYellowMR.MR
             b._label.alignment = leftAlign ? TextAlignment.Left : TextAlignment.Center;
             b._label.color = TextColor;
             b._label.text = text;
+            b._plateBase = plate.transform.localPosition;
+            b._labelBase = tgo.transform.localPosition;
+            b._cursorBase = b._cursor.transform.localPosition;
             return b;
         }
 
@@ -114,32 +136,68 @@ namespace PokemonYellowMR.MR
                 OnTapAction();
         }
 
+        /// <summary>
+        /// Fire now (with a short anti-double-fire cooldown) and play the
+        /// press: plate, label and cursor sink in and the plate flashes green.
+        /// </summary>
         public void TryFire()
         {
             if (Time.unscaledTime < _cooldownUntil)
                 return;
-            _cooldownUntil = Time.unscaledTime + 0.4f;
-            _flashT = 0.15f;
+            _cooldownUntil = Time.unscaledTime + FireCooldown;
+            _flashT = PressTime;
+            ApplyPress(true);
             Tap();
         }
 
-        public void PokeCheck(Vector3 tipWorld, bool canFire)
+        /// <summary>True while a fingertip/controller tip hovers just in front.</summary>
+        public bool PokeNear => _pokeNear[0] || _pokeNear[1];
+
+        public void PokeReset(int hand)
+        {
+            _prevValid[hand] = false;
+            _pokeNear[hand] = false;
+        }
+
+        /// <summary>
+        /// Poke-in: fires when the tip crosses the front face from in front,
+        /// inside the button's footprint. Entering from the side or back
+        /// (e.g. reaching past to grab the frame) does not fire.
+        /// </summary>
+        public void PokeCheck(int hand, Vector3 tipWorld, bool canFire)
         {
             if (_collider == null || !gameObject.activeInHierarchy)
             {
-                _wasInside = false;
+                PokeReset(hand);
                 return;
             }
             Vector3 local = transform.InverseTransformPoint(tipWorld);
-            Vector3 half = _plate != null
-                ? _plate.transform.localScale * 0.5f
-                : new Vector3(0.05f, 0.03f, 0.02f);
-            bool inside = Mathf.Abs(local.x) <= half.x + 0.01f &&
-                          Mathf.Abs(local.y) <= half.y + 0.01f &&
-                          Mathf.Abs(local.z) <= half.z + 0.03f;
-            if (inside && !_wasInside && canFire)
+            Vector3 half = _size * 0.5f;
+            float front = -half.z; // viewer side is local -z
+            bool inXY = Mathf.Abs(local.x) <= half.x + PokeMarginXY &&
+                        Mathf.Abs(local.y) <= half.y + PokeMarginXY;
+            float armZ = front - PokeArmZ;
+            bool through = local.z >= armZ && local.z <= half.z + PokeDepthZ;
+            _pokeNear[hand] = inXY && local.z >= front - PokeHoverZ &&
+                              local.z <= half.z + PokeDepthZ;
+            if (canFire && inXY && through && _prevValid[hand] && _prevZ[hand] < armZ)
                 TryFire();
-            _wasInside = inside;
+            _prevZ[hand] = local.z;
+            _prevValid[hand] = true;
+        }
+
+        void ApplyPress(bool pressed)
+        {
+            Vector3 push = new Vector3(0f, 0f, pressed ? _size.z * 0.6f : 0f);
+            if (_plate != null)
+            {
+                _plate.transform.localPosition = _plateBase + push;
+                _plate.material.color = pressed ? PressColor : (_hover ? PlateHover : PlateColor);
+            }
+            if (_label != null)
+                _label.transform.localPosition = _labelBase + push;
+            if (_cursor != null)
+                _cursor.transform.localPosition = _cursorBase + push;
         }
 
         void Update()
@@ -147,20 +205,17 @@ namespace PokemonYellowMR.MR
             if (_flashT <= 0f)
                 return;
             _flashT -= Time.unscaledDeltaTime;
-            if (_plate == null)
-                return;
-            if (_flashT > 0f)
-            {
-                var t = _plate.transform;
-                t.localPosition = new Vector3(t.localPosition.x, t.localPosition.y, 0.004f);
-                _plate.material.color = new Color(0.75f, 0.70f, 0.55f);
-            }
-            else
-            {
-                var t = _plate.transform;
-                t.localPosition = new Vector3(t.localPosition.x, t.localPosition.y, 0f);
-                _plate.material.color = _hover ? PlateHover : PlateColor;
-            }
+            if (_flashT <= 0f)
+                ApplyPress(false);
+        }
+
+        void OnDisable()
+        {
+            // Never leave a button stuck pressed-in when chrome hides mid-flash.
+            _flashT = 0f;
+            ApplyPress(false);
+            PokeReset(0);
+            PokeReset(1);
         }
 
         public Collider Collider => _collider;
