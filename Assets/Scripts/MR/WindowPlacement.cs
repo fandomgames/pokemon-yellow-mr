@@ -11,8 +11,9 @@ namespace PokemonYellowMR.MR
     /// </summary>
     public static class WindowPlacement
     {
-        public const float Distance = 0.55f;
-        public const float Drop = 0.12f;
+        // Cartridge spawn: within easy arm's reach (was 0.55m / 0.12m).
+        public const float Distance = 0.40f;
+        public const float Drop = 0.15f;
         public const float MaxRestoreAngleDeg = 60f;
         public const float MinRestoreDist = 0.2f;
         public const float MaxRestoreDist = 2.5f;

@@ -17,9 +17,20 @@ namespace PokemonYellowMR.MR
     {
         public const int InteractableLayer = 8;
 
-        const float CartW = 0.228f; // real cart 65x57x8mm, ~20cm tall
-        const float CartH = 0.20f;
-        const float CartD = 0.028f;
+        // Real DMG Game Boy cart: 57mm wide x 65mm tall x ~8mm deep (taller
+        // than wide). Shown at 20cm tall = x3.08 scale. (Was 22.8 x 20cm:
+        // width/height swapped.)
+        const float CartScale = 0.20f / 0.065f;
+        const float CartW = 0.057f * CartScale;  // 0.175
+        const float CartH = 0.065f * CartScale;  // 0.200
+        const float CartD = 0.0077f * CartScale; // 0.0237
+        const float CartCornerCut = 0.0062f * CartScale; // top-right diagonal
+        const float CartCornerSoft = 0.001f * CartScale; // other corners
+        // Label: ~48.75 x 36.5mm (4:3, matches the baked texture), lower
+        // part of the face, below the moulded top band.
+        const float LabelW = 0.04875f * CartScale;
+        const float LabelH = LabelW * 0.75f;
+        const float LabelCY = -0.0052f * CartScale;
         const float ScreenH = 0.11f;
         const float FrameT = 0.009f;
         const float NearGrabR = 0.11f;
@@ -157,17 +168,18 @@ namespace PokemonYellowMR.MR
             _cartGroup = new GameObject("Cart");
             _cartGroup.transform.SetParent(transform, false);
 
-            // Grey shell: flat Game Boy cart with chamfered top corners.
+            // Grey DMG shell: one diagonal cut on the top-right corner (the
+            // real cart's silhouette), other corners just softened.
             var body = new GameObject("CartBody");
             body.transform.SetParent(_cartGroup.transform, false);
             body.layer = InteractableLayer;
             var filter = body.AddComponent<MeshFilter>();
-            filter.mesh = ChamferedCartMesh(CartW, CartH, CartD, 0.02f, 0.01f);
+            filter.mesh = ChamferedCartMesh(CartProfile(), CartD);
             var renderer = body.AddComponent<MeshRenderer>();
             renderer.materials = new Material[]
             {
                 Solid(new Color(0.60f, 0.60f, 0.62f)),
-                Solid(new Color(0.44f, 0.44f, 0.47f)),
+                Solid(new Color(0.52f, 0.52f, 0.55f)),
             };
             // Generous invisible grab volume so the cart is easy to catch
             // by ray at arm's length.
@@ -178,23 +190,25 @@ namespace PokemonYellowMR.MR
             box.size = new Vector3(CartW * 1.6f, CartH * 1.6f, 0.09f);
             _cartCollider = box;
 
-            // Top-edge notch, faked with a sunk dark inset.
-            var notch = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            notch.name = "Notch";
-            notch.transform.SetParent(_cartGroup.transform, false);
-            notch.transform.localPosition = new Vector3(0f, CartH / 2f - 0.004f, 0f);
-            notch.transform.localScale = new Vector3(0.035f, 0.014f, CartD * 0.7f);
-            notch.layer = InteractableLayer;
-            Destroy(notch.GetComponent<Collider>());
-            notch.GetComponent<MeshRenderer>().material = Solid(new Color(0.08f, 0.08f, 0.10f));
             BuildMoldedDetail();
 
-            // One baked label quad, 0.5mm proud of the shell face.
+            float front = -CartD / 2f;
+            // Label recess: a darker lip just around the label reads as the
+            // sunken label area of the real shell.
+            var recess = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            recess.name = "LabelRecess";
+            recess.transform.SetParent(_cartGroup.transform, false);
+            recess.transform.localPosition = new Vector3(0f, LabelCY, front - 0.0002f);
+            recess.transform.localScale = new Vector3(LabelW + 0.006f, LabelH + 0.006f, 1f);
+            Destroy(recess.GetComponent<Collider>());
+            recess.GetComponent<MeshRenderer>().material = Solid(new Color(0.40f, 0.40f, 0.43f));
+
+            // One baked label quad in the recess.
             var label = GameObject.CreatePrimitive(PrimitiveType.Quad);
             label.name = "Label";
             label.transform.SetParent(_cartGroup.transform, false);
-            label.transform.localPosition = new Vector3(0f, -0.008f, -0.0145f);
-            label.transform.localScale = new Vector3(0.19f, 0.145f, 1f);
+            label.transform.localPosition = new Vector3(0f, LabelCY, front - 0.0005f);
+            label.transform.localScale = new Vector3(LabelW, LabelH, 1f);
             Destroy(label.GetComponent<Collider>());
             var lm = new Material(Shader.Find("Standard"));
             lm.mainTexture = BakeLabelTexture();
@@ -354,22 +368,34 @@ namespace PokemonYellowMR.MR
             }
         }
 
-        static Mesh ChamferedCartMesh(float w, float h, float d, float c, float cBot)
+        /// <summary>
+        /// Front-view outline of the DMG cart (counter-clockwise, convex):
+        /// big diagonal cut at top-right, small softening elsewhere.
+        /// </summary>
+        static Vector2[] CartProfile()
         {
-            // Convex octagon profile (front view), fan-triangulated caps.
+            float w = CartW / 2f;
+            float h = CartH / 2f;
+            float c = CartCornerCut;
+            float r = CartCornerSoft;
+            return new Vector2[]
+            {
+                new Vector2(-w + r, -h),
+                new Vector2(w - r, -h),
+                new Vector2(w, -h + r),
+                new Vector2(w, h - c),
+                new Vector2(w - c, h),
+                new Vector2(-w + r, h),
+                new Vector2(-w, h - r),
+                new Vector2(-w, -h + r),
+            };
+        }
+
+        static Mesh ChamferedCartMesh(Vector2[] p, float d)
+        {
+            // Convex profile (front view), fan-triangulated caps.
             // Winding verified outward (front = cross(b-a, c-a) direction).
             // Submesh 0 = viewer half, 1 = back half (darker plastic).
-            Vector2[] p = new Vector2[]
-            {
-                new Vector2(-w / 2f + cBot, -h / 2f),
-                new Vector2(w / 2f - cBot, -h / 2f),
-                new Vector2(w / 2f, -h / 2f + cBot),
-                new Vector2(w / 2f, h / 2f - c),
-                new Vector2(w / 2f - c, h / 2f),
-                new Vector2(-w / 2f + c, h / 2f),
-                new Vector2(-w / 2f, h / 2f - c),
-                new Vector2(-w / 2f, -h / 2f + cBot),
-            };
             var verts = new List<Vector3>();
             var front = new List<int>();
             var back = new List<int>();
@@ -441,27 +467,98 @@ namespace PokemonYellowMR.MR
             return mesh;
         }
 
+        /// <summary>
+        /// DMG shell detail: perimeter seam where the two halves meet,
+        /// moulded insert arrow on the front, grip ridges + screw on the
+        /// back, and the edge-connector slot with gold contacts at the
+        /// bottom. Shared materials; cart form only.
+        /// </summary>
         void BuildMoldedDetail()
         {
-            Material ridge = Solid(new Color(0.52f, 0.52f, 0.55f));
-            Material seam = Solid(new Color(0.25f, 0.25f, 0.28f));
-            foreach (float sx in new float[] { -1f, 1f })
+            Material seam = Solid(new Color(0.30f, 0.30f, 0.33f));
+            Material ridge = Solid(new Color(0.47f, 0.47f, 0.50f));
+            Material dark = Solid(new Color(0.07f, 0.07f, 0.09f));
+            Material gold = Solid(new Color(0.83f, 0.66f, 0.25f));
+            gold.SetFloat("_Metallic", 0.8f);
+            float hw = CartW / 2f;
+            float hh = CartH / 2f;
+            float back = CartD / 2f;
+            float sd = CartD + 0.0015f;
+
+            // Seam (follows the outline except across the corner cut).
+            MoldBox("SeamBottom", new Vector3(0f, -hh, 0f),
+                new Vector3(CartW - 0.006f, 0.002f, sd), seam);
+            MoldBox("SeamLeft", new Vector3(-hw, 0f, 0f),
+                new Vector3(0.002f, CartH - 0.006f, sd), seam);
+            MoldBox("SeamRight", new Vector3(hw, -CartCornerCut / 2f, 0f),
+                new Vector3(0.002f, CartH - CartCornerCut - 0.006f, sd), seam);
+            MoldBox("SeamTop", new Vector3(-CartCornerCut / 2f, hh, 0f),
+                new Vector3(CartW - CartCornerCut - 0.006f, 0.002f, sd), seam);
+            var cutSeam = MoldBox("SeamCut",
+                new Vector3(hw - CartCornerCut / 2f, hh - CartCornerCut / 2f, 0f),
+                new Vector3(CartCornerCut * 1.414f, 0.002f, sd), seam);
+            cutSeam.transform.localRotation = Quaternion.Euler(0f, 0f, -45f);
+
+            // Front: moulded down-arrow (insert direction), top-left band.
+            var arrow = new GameObject("InsertArrow");
+            arrow.transform.SetParent(_cartGroup.transform, false);
+            arrow.transform.localPosition = new Vector3(-hw + 0.0055f * CartScale,
+                hh - 0.006f * CartScale, -back - 0.0004f);
+            arrow.AddComponent<MeshFilter>().mesh = DownArrowMesh(0.0045f * CartScale);
+            arrow.AddComponent<MeshRenderer>().material = Solid(new Color(0.68f, 0.68f, 0.70f));
+
+            // Back: horizontal grip ridges across the top.
+            for (int i = 0; i < 6; i++)
             {
-                foreach (float z in new float[] { -0.008f, 0f, 0.008f })
-                    MoldBox("GripRidge", new Vector3(sx * (CartW / 2f), 0f, z),
-                        new Vector3(0.003f, 0.12f, 0.004f), ridge);
+                float y = hh - 0.012f - i * 0.0065f;
+                MoldBox("GripRidge", new Vector3(-CartCornerCut / 2f, y, back + 0.0006f),
+                    new Vector3(CartW * 0.62f, 0.0022f, 0.0012f), ridge);
             }
-            MoldBox("SeamTop", new Vector3(0f, CartH / 2f - 0.006f, 0f),
-                new Vector3(CartW - 0.03f, 0.0025f, CartD + 0.002f), seam);
-            MoldBox("SeamBottom", new Vector3(0f, -(CartH / 2f - 0.006f), 0f),
-                new Vector3(CartW - 0.03f, 0.0025f, CartD + 0.002f), seam);
-            MoldBox("SeamLeft", new Vector3(-(CartW / 2f), 0f, 0f),
-                new Vector3(0.004f, CartH - 0.05f, CartD + 0.002f), seam);
-            MoldBox("SeamRight", new Vector3(CartW / 2f, 0f, 0f),
-                new Vector3(0.004f, CartH - 0.05f, CartD + 0.002f), seam);
+            // Back: the shell screw.
+            var screw = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            screw.name = "Screw";
+            screw.transform.SetParent(_cartGroup.transform, false);
+            screw.transform.localPosition = new Vector3(0f, -0.006f * CartScale, back + 0.0004f);
+            screw.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            screw.transform.localScale = new Vector3(0.012f, 0.0006f, 0.012f);
+            screw.layer = InteractableLayer;
+            Destroy(screw.GetComponent<Collider>());
+            screw.GetComponent<MeshRenderer>().material = dark;
+
+            // Bottom: edge-connector slot, open on the back, gold contacts.
+            float slotW = 0.047f * CartScale;
+            float slotH = 0.0045f * CartScale;
+            float slotY = -hh + slotH / 2f;
+            MoldBox("ConnectorSlot", new Vector3(0f, slotY, back * 0.35f),
+                new Vector3(slotW, slotH + 0.001f, CartD * 0.7f), dark);
+            const int Pins = 16;
+            float pitch = slotW * 0.92f / Pins;
+            for (int i = 0; i < Pins; i++)
+            {
+                float x = -slotW * 0.46f + pitch * (i + 0.5f);
+                MoldBox("Contact", new Vector3(x, slotY - 0.0008f, back + 0.0012f),
+                    new Vector3(pitch * 0.6f, slotH * 0.8f, 0.0006f), gold);
+            }
         }
 
-        void MoldBox(string name, Vector3 pos, Vector3 size, Material mat)
+        /// <summary>Flat down-pointing triangle, double-sided, centered.</summary>
+        static Mesh DownArrowMesh(float size)
+        {
+            var mesh = new Mesh();
+            mesh.name = "InsertArrow";
+            mesh.vertices = new Vector3[]
+            {
+                new Vector3(-size / 2f, size * 0.43f, 0f),
+                new Vector3(size / 2f, size * 0.43f, 0f),
+                new Vector3(0f, -size * 0.43f, 0f),
+            };
+            mesh.triangles = new int[] { 0, 1, 2, 0, 2, 1 };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        GameObject MoldBox(string name, Vector3 pos, Vector3 size, Material mat)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
@@ -471,6 +568,7 @@ namespace PokemonYellowMR.MR
             go.layer = InteractableLayer;
             Destroy(go.GetComponent<Collider>());
             go.GetComponent<MeshRenderer>().material = mat;
+            return go;
         }
 
         void BuildWindow()
@@ -725,8 +823,10 @@ namespace PokemonYellowMR.MR
                 Quaternion rot;
                 float savedSize;
                 bool wasWindow;
+                // Only a saved WINDOW spot: a saved cartridge spot (now
+                // spawned at arm's reach) would open the window in her face.
                 if (AppSettings.LoadWindowPlacement(out pos, out rot, out savedSize, out wasWindow) &&
-                    savedSize >= MinWinW - 0.01f &&
+                    wasWindow && savedSize >= MinWinW - 0.01f &&
                     WindowPlacement.IsInFrontOfUser(head.position, head.forward, pos))
                 {
                     transform.position = pos;

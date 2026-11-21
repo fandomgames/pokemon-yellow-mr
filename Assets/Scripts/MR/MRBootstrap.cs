@@ -93,15 +93,17 @@ namespace PokemonYellowMR.MR
                 if (AppSettings.LoadWindowPlacement(out pos, out rot, out scaleF, out isWindow) &&
                     WindowPlacement.IsInFrontOfUser(head.position, head.forward, pos))
                 {
+                    // Restores the remembered window size; the window
+                    // itself reopens at its saved spot on the next open.
                     window.RestorePlacement(pos, rot, scaleF, isWindow);
-                }
-                else
-                {
-                    window.PlaceInFrontOf(head);
                 }
                 // Always boot to the cartridge: opening it into the window
                 // is the ritual, never skipped by a saved window mode.
                 window.ShowCartridge();
+                // ...and the cartridge always spawns close, within reach.
+                // Restoring the saved spot put it wherever the window was
+                // last left (~1.35m+ away).
+                window.PlaceInFrontOf(head);
             }
             _placed = true;
         }
