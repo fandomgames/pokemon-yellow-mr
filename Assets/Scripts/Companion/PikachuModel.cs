@@ -28,9 +28,9 @@ namespace PokemonYellowMR.Companion
             var filter = go.AddComponent<MeshFilter>();
             filter.mesh = mesh;
             var renderer = go.AddComponent<MeshRenderer>();
-            var mat = new Material(Shader.Find("Standard"));
-            mat.color = Color.white; // multiplied by vertex colors
-            mat.SetFloat("_Glossiness", 0.25f);
+            // Custom/VoxelVC: Standard ignores vertex colors (rendered him
+            // white and blown out).
+            var mat = new Material(Shader.Find("Custom/VoxelVC"));
             renderer.material = mat;
             var collider = go.AddComponent<BoxCollider>();
             collider.center = mesh.bounds.center;

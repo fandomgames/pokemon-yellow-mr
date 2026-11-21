@@ -52,6 +52,8 @@ namespace PokemonYellowMR.Companion
         // GameObject: Unity skips Update on an inactive object, and Update
         // is what pops him out, so self-deactivation hid him forever.
         GameObject _vis;
+        float _bodyHeight = 0.35f; // model height at scale 1 (measured at build)
+        bool _battleArrived;
         GameObject _body;
         Collider _bodyCollider;
         GameObject _iconA; // hearts / bolt / sweat (expression)
@@ -104,6 +106,10 @@ namespace PokemonYellowMR.Companion
             _vis.transform.SetParent(transform, false);
             _body = PikachuModel.Build();
             _body.transform.SetParent(_vis.transform, false);
+            var bodyFilter = _body.GetComponent<MeshFilter>();
+            if (bodyFilter != null && bodyFilter.sharedMesh != null &&
+                bodyFilter.sharedMesh.bounds.size.y > 0.01f)
+                _bodyHeight = bodyFilter.sharedMesh.bounds.size.y;
             _bodyCollider = _body.GetComponent<Collider>();
             _body.layer = 0; // default layer: window raycasts (layer 8) ignore him
 
@@ -176,6 +182,9 @@ namespace PokemonYellowMR.Companion
             _animT += Time.unscaledDeltaTime;
             if (_bridge == null || PinchInput.I == null)
                 return;
+
+            if (_map != null)
+                _map.CompanionOut = _mode != Mode.Hidden && _mode != Mode.Returning;
 
             PikachuBridge.Snapshot s = _bridge.Current;
             // Phase 5: companion on/off (default on). Off = he stays hidden;
@@ -366,6 +375,8 @@ namespace PokemonYellowMR.Companion
         {
             if (_celebrateT > 0f)
                 return; // celebration drives the body
+            if (TryBattleStandIn())
+                return;
             if (TryMapFollow())
                 return;
             if (KeepBesideUser())
@@ -402,6 +413,43 @@ namespace PokemonYellowMR.Companion
                     Wander(WalkSpeed);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Map battle with her Pikachu: he IS the fighter. Runs to the
+        /// player-side spot, scales to battle size, faces the opponent and
+        /// rides the anchor (so attack lunges move him).
+        /// </summary>
+        bool TryBattleStandIn()
+        {
+            Vector3 spot, face;
+            float height;
+            if (_map == null || !_map.GetCompanionBattleSpot(out spot, out face, out height))
+            {
+                _battleArrived = false;
+                return false;
+            }
+            _wasOnMap = true; // on leaving the battle, map/beside logic resumes
+            transform.localScale = Vector3.one * Mathf.Clamp(height / _bodyHeight, 0.2f, 3f);
+            Vector3 to = spot - transform.position;
+            if (!_battleArrived && to.magnitude > 0.06f)
+            {
+                transform.position = Vector3.MoveTowards(transform.position, spot,
+                    RunSpeed * 2f * Time.unscaledDeltaTime);
+                Vector3 flat = new Vector3(to.x, 0f, to.z);
+                if (flat.sqrMagnitude > 1e-6f)
+                    FaceDir(flat.normalized);
+                WalkBob();
+                return true;
+            }
+            _battleArrived = true;
+            transform.position = spot;
+            Vector3 f = face - spot;
+            f.y = 0f;
+            if (f.sqrMagnitude > 1e-6f)
+                FaceDir(f.normalized);
+            IdleBob();
+            return true;
         }
 
         /// <summary>

@@ -115,6 +115,33 @@ namespace PokemonYellowMR.Map
         readonly GameObject[] _npcFigs = new GameObject[MapBridge.MaxNpc];
         readonly bool[] _npcSeen = new bool[MapBridge.MaxNpc];
         GameObject _playerFig;
+        // Player-side stand-in: when her battling Pokemon is Pikachu and the
+        // desk companion is out, the companion IS the fighter. _playerFig
+        // is then an empty anchor (HP bar + lunges) and he stands on it.
+        bool _playerIsStandIn;
+        float _standInHeight;
+
+        /// <summary>Set every frame by the desk Pikachu while he is out.</summary>
+        public bool CompanionOut { get; set; }
+
+        /// <summary>
+        /// Where the companion should stand during a battle he's fighting:
+        /// world position (follows lunges), what to face, world height.
+        /// False when there's no battle or the fighter isn't him.
+        /// </summary>
+        public bool GetCompanionBattleSpot(out Vector3 pos, out Vector3 face, out float height)
+        {
+            pos = face = Vector3.zero;
+            height = 0f;
+            if (!_battleOn || !_playerIsStandIn || _playerFig == null ||
+                !_playerFig.activeInHierarchy)
+                return false;
+            pos = _playerFig.transform.position;
+            face = _enemyFig != null ? _enemyFig.transform.position
+                                     : pos + _root.transform.forward;
+            height = _standInHeight * _root.transform.lossyScale.y;
+            return true;
+        }
         GameObject _enemyFig;
         int _playerBuiltSpecies = -1;
         int _enemyBuiltSpecies = -1;
@@ -2015,6 +2042,7 @@ namespace PokemonYellowMR.Map
                 Destroy(_enemyFig);
             _playerFig = null;
             _enemyFig = null;
+            _playerIsStandIn = false;
             _playerBuiltSpecies = -1;
             _enemyBuiltSpecies = -1;
             if (_playerBar != null)
@@ -2097,7 +2125,12 @@ namespace PokemonYellowMR.Map
             GameObject old = side == 0 ? _playerFig : _enemyFig;
             if (old != null)
                 Destroy(old);
-            GameObject fig = BuildMonFigure(species, back);
+            // Her Pikachu with the companion out: no second Pikachu, the
+            // companion stands in (one Pikachu, the one that follows her).
+            bool standIn = side == 0 && CompanionOut && SpeciesName(species) == "PIKACHU";
+            GameObject fig = standIn ? BuildStandIn(species) : BuildMonFigure(species, back);
+            if (side == 0)
+                _playerIsStandIn = standIn && fig != null;
             if (side == 0)
             {
                 _playerFig = fig;
@@ -2123,6 +2156,15 @@ namespace PokemonYellowMR.Map
             BuildHpBar(side, fig);
         }
 
+        /// <summary>Empty player-side anchor sized like the back sprite.</summary>
+        GameObject BuildStandIn(int species)
+        {
+            MonEntry mon = MapData.GetMon(species);
+            MonPic pic = mon != null ? mon.back : null;
+            _standInHeight = pic != null && pic.h > 0 ? pic.h * 0.0125f : 0.4f;
+            return new GameObject("PlayerMon(Companion)");
+        }
+
         GameObject BuildMonFigure(int species, bool back)
         {
             MonEntry mon = MapData.GetMon(species);
@@ -2144,10 +2186,9 @@ namespace PokemonYellowMR.Map
             var filter = art.AddComponent<MeshFilter>();
             filter.mesh = mesh;
             var renderer = art.AddComponent<MeshRenderer>();
-            var mat = new Material(Shader.Find("Standard"));
-            mat.color = Color.white;
-            mat.SetFloat("_Glossiness", 0.25f);
-            renderer.material = mat;
+            // Custom/VoxelVC: the mesh carries the mon's palette as vertex
+            // colors, which Standard ignores (white voxel blobs).
+            renderer.material = new Material(Shader.Find("Custom/VoxelVC"));
             float wM = pic.w * voxM;
             var blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
             blob.name = "Blob";
@@ -2207,9 +2248,9 @@ namespace PokemonYellowMR.Map
             if (bar == null || fig == null || fg == null)
                 return;
             float pct = max > 0 ? Mathf.Clamp01((float)hp / max) : 0f;
-            Bounds b = FigureBounds(fig);
+            float figH = side == 0 && _playerIsStandIn ? _standInHeight : FigureBounds(fig).size.y;
             bar.transform.localPosition = fig.transform.localPosition +
-                                          new Vector3(0f, b.size.y + 0.09f, 0f);
+                                          new Vector3(0f, figH + 0.09f, 0f);
             Camera head = Camera.main;
             if (head != null)
                 FaceToward(bar.transform, head.transform.position);
