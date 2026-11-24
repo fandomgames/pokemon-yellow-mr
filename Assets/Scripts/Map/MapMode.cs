@@ -125,23 +125,34 @@ namespace PokemonYellowMR.Map
         public bool CompanionOut { get; set; }
 
         /// <summary>
-        /// Where the companion should stand during a battle he's fighting:
-        /// world position (follows lunges), what to face, world height.
-        /// False when there's no battle or the fighter isn't him.
+        /// Where the diorama Pikachu should stand during a battle he's
+        /// fighting, in DIORAMA-ROOT-LOCAL space: position (follows lunges),
+        /// what to face, height. False when there's no battle or the fighter
+        /// isn't him.
         /// </summary>
-        public bool GetCompanionBattleSpot(out Vector3 pos, out Vector3 face, out float height)
+        public bool GetCompanionBattleSpotLocal(out Vector3 pos, out Vector3 face, out float height)
         {
             pos = face = Vector3.zero;
             height = 0f;
             if (!_battleOn || !_playerIsStandIn || _playerFig == null ||
                 !_playerFig.activeInHierarchy)
                 return false;
-            pos = _playerFig.transform.position;
-            face = _enemyFig != null ? _enemyFig.transform.position
-                                     : pos + _root.transform.forward;
-            height = _standInHeight * _root.transform.lossyScale.y;
+            pos = _playerFig.transform.localPosition;
+            face = _enemyFig != null ? _enemyFig.transform.localPosition
+                                     : pos + Vector3.forward;
+            height = _standInHeight;
             return true;
         }
+
+        /// <summary>
+        /// The diorama's scale root: everything stamped into the map lives
+        /// under it (SetParent(root, false)) so it scales with the map.
+        /// </summary>
+        public Transform DioramaRoot => _root != null ? _root.transform : null;
+
+        /// <summary>One Game Boy world pixel in diorama-root local units (a block = 32px).</summary>
+        public const float WorldPixelLocal = BaseBlock / 32f;
+
         GameObject _enemyFig;
         int _playerBuiltSpecies = -1;
         int _enemyBuiltSpecies = -1;
@@ -2535,8 +2546,13 @@ namespace PokemonYellowMR.Map
         {
             if (_map == null)
                 return transform.position;
-            Vector3 local = _hasTrail ? CellLocal(_trailX, _trailY) : _redTarget;
-            return _root.transform.TransformPoint(local);
+            return _root.transform.TransformPoint(TrailLocalPos());
+        }
+
+        /// <summary>Red's previous cell, diorama-root local.</summary>
+        public Vector3 TrailLocalPos()
+        {
+            return _hasTrail ? CellLocal(_trailX, _trailY) : _redTarget;
         }
 
         void HandleHand(PinchInput.HandState hand, Hold hold)

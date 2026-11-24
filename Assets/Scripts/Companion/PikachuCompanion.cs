@@ -52,8 +52,16 @@ namespace PokemonYellowMR.Companion
         // GameObject: Unity skips Update on an inactive object, and Update
         // is what pops him out, so self-deactivation hid him forever.
         GameObject _vis;
-        float _bodyHeight = 0.35f; // model height at scale 1 (measured at build)
-        bool _battleArrived;
+        // Diorama Pikachu (P1): a SECOND instance that lives under the map's
+        // scale root. The room instance never moves into the diorama.
+        // Height = his 16px overworld sprite (half a block, Red's height) in
+        // diorama world pixels; the 40px front sprite is fitted onto that.
+        const float DioramaSpriteWorldPx = 16f;
+        const float DioramaRunSpeed = 1.2f; // diorama-local units/s (~4 blocks/s)
+        GameObject _dioPika;
+        GameObject _dioBody;
+        bool _dioPlaced;
+        bool _dioLogged;
         GameObject _body;
         Collider _bodyCollider;
         GameObject _iconA; // hearts / bolt / sweat (expression)
@@ -104,13 +112,9 @@ namespace PokemonYellowMR.Companion
             _window = window;
             _vis = new GameObject("Visual");
             _vis.transform.SetParent(transform, false);
-            _body = PikachuModel.Build();
+            _body = PikachuModel.Build(PikachuModel.PixelSize); // room: 0.32m, unchanged
             _body.transform.SetParent(_vis.transform, false);
-            var bodyFilter = _body.GetComponent<MeshFilter>();
-            if (bodyFilter != null && bodyFilter.sharedMesh != null &&
-                bodyFilter.sharedMesh.bounds.size.y > 0.01f)
-                _bodyHeight = bodyFilter.sharedMesh.bounds.size.y;
-            _bodyCollider = _body.GetComponent<Collider>();
+            _bodyCollider = _body.GetComponentInChildren<Collider>();
             _body.layer = 0; // default layer: window raycasts (layer 8) ignore him
 
             _heartMat = IconMaterial(PikachuIcons.Heart());
@@ -213,6 +217,16 @@ namespace PokemonYellowMR.Companion
                 _expression = s.expression;
             else if (!s.readable && _mode != Mode.Hidden)
                 _expression = PikachuBridge.Expression.Neutral;
+
+            // Diorama instance shows only while he's out AND the map is up;
+            // the map root's own active state hides it with the map.
+            bool dioVisible = _mode == Mode.Out && _map != null && _map.IsActive;
+            if (_dioPika != null && _dioPika.activeSelf != dioVisible)
+            {
+                _dioPika.SetActive(dioVisible);
+                if (!dioVisible)
+                    _dioPlaced = false;
+            }
 
             switch (_mode)
             {
@@ -335,7 +349,10 @@ namespace PokemonYellowMR.Companion
             {
                 _mode = Mode.Out;
                 transform.localScale = Vector3.one;
-                Debug.Log("[PikachuCompanion] out at " + _popTo + " (her floor pos " + UserFloorPos() + ")");
+                Transform vox = _body.transform.Find("Voxels");
+                float h = PikachuModel.SharedMesh.bounds.size.y * (vox != null ? vox.lossyScale.y : 0f);
+                Debug.Log("[PikachuCompanion] out at " + _popTo + " (her floor pos " + UserFloorPos() +
+                          $") height={h:F3} m");
             }
         }
 
@@ -375,8 +392,6 @@ namespace PokemonYellowMR.Companion
         {
             if (_celebrateT > 0f)
                 return; // celebration drives the body
-            if (TryBattleStandIn())
-                return;
             if (TryMapFollow())
                 return;
             if (KeepBesideUser())
@@ -416,80 +431,121 @@ namespace PokemonYellowMR.Companion
         }
 
         /// <summary>
-        /// Map battle with her Pikachu: he IS the fighter. Runs to the
-        /// player-side spot, scales to battle size, faces the opponent and
-        /// rides the anchor (so attack lunges move him).
-        /// </summary>
-        bool TryBattleStandIn()
-        {
-            Vector3 spot, face;
-            float height;
-            if (_map == null || !_map.GetCompanionBattleSpot(out spot, out face, out height))
-            {
-                _battleArrived = false;
-                return false;
-            }
-            _wasOnMap = true; // on leaving the battle, map/beside logic resumes
-            transform.localScale = Vector3.one * Mathf.Clamp(height / _bodyHeight, 0.2f, 3f);
-            Vector3 to = spot - transform.position;
-            if (!_battleArrived && to.magnitude > 0.06f)
-            {
-                transform.position = Vector3.MoveTowards(transform.position, spot,
-                    RunSpeed * 2f * Time.unscaledDeltaTime);
-                Vector3 flat = new Vector3(to.x, 0f, to.z);
-                if (flat.sqrMagnitude > 1e-6f)
-                    FaceDir(flat.normalized);
-                WalkBob();
-                return true;
-            }
-            _battleArrived = true;
-            transform.position = spot;
-            Vector3 f = face - spot;
-            f.y = 0f;
-            if (f.sqrMagnitude > 1e-6f)
-                FaceDir(f.normalized);
-            IdleBob();
-            return true;
-        }
-
-        /// <summary>
-        /// Phase 4: while the floor map is up, walk Red's trail on the map
-        /// at diorama scale instead of wandering the room.
+        /// Map up: the room instance hides and the DIORAMA instance (under
+        /// the map's scale root) walks Red's trail -- or, in a battle he's
+        /// fighting, stands on the player-side spot at battle size, faces
+        /// the foe and rides the anchor's lunges. All in root-local space,
+        /// so it scales with the map. Returns true while the map is up.
         /// </summary>
         bool TryMapFollow()
         {
-            bool onMap = _map != null && _map.IsActive;
+            bool onMap = _map != null && _map.IsActive && _map.DioramaRoot != null;
             if (!onMap)
             {
                 if (_wasOnMap)
                 {
                     _wasOnMap = false;
-                    transform.localScale = Vector3.one;
+                    _vis.SetActive(true);
                     // Map closed: head back to her side.
                     AnchorBesideUser();
                     _hasWalkTarget = false;
                 }
                 return false;
             }
-            _wasOnMap = true;
-            transform.localScale = Vector3.one * 0.5f;
-            Vector3 target = _map.TrailWorldPos();
-            _anchor = new Vector3(target.x, 0f, target.z);
-            Vector3 to = target - transform.position;
-            to.y = 0f;
-            if (to.magnitude < 0.05f)
+            if (!_wasOnMap)
             {
-                IdleBob();
-                FaceHead();
-                return true;
+                _wasOnMap = true;
+                _vis.SetActive(false); // the room instance never enters the map
+                _dioLogged = false;
             }
-            FaceDir(to.normalized);
-            Vector3 p = Vector3.MoveTowards(transform.position, target,
-                RunSpeed * Time.unscaledDeltaTime);
-            p.y = target.y;
-            transform.position = p;
-            WalkBob();
+            EnsureDioramaInstance();
+            Transform t = _dioPika.transform;
+
+            Vector3 spot, face;
+            float battleH;
+            bool battle = _map.GetCompanionBattleSpotLocal(out spot, out face, out battleH);
+            float perPx = battle
+                ? battleH / PikachuModel.SpriteHeightPx
+                : MapMode.WorldPixelLocal * DioramaSpriteWorldPx / PikachuModel.SpriteHeightPx;
+            t.localScale = Vector3.one * perPx;
+            Vector3 target = battle ? spot : _map.TrailLocalPos();
+
+            if (!_dioPlaced)
+            {
+                t.localPosition = target;
+                _dioPlaced = true;
+            }
+            Vector3 to = target - t.localPosition;
+            to.y = 0f;
+            float bob = 0f;
+            if (to.magnitude > 0.02f && !(battle && to.magnitude < 0.05f))
+            {
+                Vector3 p = Vector3.MoveTowards(t.localPosition, target,
+                    DioramaRunSpeed * Time.unscaledDeltaTime);
+                p.y = target.y;
+                t.localPosition = p;
+                t.localRotation = Quaternion.LookRotation(to.normalized, Vector3.up);
+                bob = Mathf.Abs(Mathf.Sin(_animT * 10f)) * 0.06f; // in sprite heights
+            }
+            else
+            {
+                t.localPosition = target; // rides battle lunges exactly
+                Vector3 look = battle ? face - target : Vector3.zero;
+                look.y = 0f;
+                if (look.sqrMagnitude > 1e-6f)
+                {
+                    t.localRotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+                }
+                else if (Camera.main != null)
+                {
+                    Vector3 w = Camera.main.transform.position - t.position;
+                    w.y = 0f;
+                    if (w.sqrMagnitude > 1e-6f)
+                        t.rotation = Quaternion.LookRotation(w.normalized, Vector3.up);
+                }
+                bob = Mathf.Sin(_animT * 2f) * 0.015f;
+            }
+            _dioBody.transform.localPosition =
+                new Vector3(0f, bob * PikachuModel.SpriteHeightPx, 0f); // body is in pixel units
+            if (!_dioLogged)
+            {
+                _dioLogged = true;
+                LogScaleCheck(battle);
+            }
             return true;
+        }
+
+        /// <summary>Diorama copy, parented to the map root with SetParent(root, false).</summary>
+        void EnsureDioramaInstance()
+        {
+            if (_dioPika != null)
+                return;
+            _dioPika = new GameObject("PikachuDiorama");
+            _dioPika.transform.SetParent(_map.DioramaRoot, false);
+            _dioBody = PikachuModel.Build(1f); // pixel units; scale lives on _dioPika
+            _dioBody.transform.SetParent(_dioPika.transform, false);
+            foreach (var c in _dioBody.GetComponentsInChildren<Collider>())
+                Destroy(c); // no grab on the diorama copy
+            _dioPlaced = false;
+        }
+
+        /// <summary>
+        /// P1 sanity log: on-screen height = mesh bounds.size.y (px) x
+        /// lossyScale.y, for both instances, plus the map's own scale.
+        /// </summary>
+        void LogScaleCheck(bool battle)
+        {
+            float meshPx = PikachuModel.SharedMesh.bounds.size.y;
+            Transform roomVox = _body.transform.Find("Voxels");
+            Transform dioVox = _dioBody.transform.Find("Voxels");
+            float roomLossy = roomVox != null ? roomVox.lossyScale.y : 0f;
+            float dioLossy = dioVox != null ? dioVox.lossyScale.y : 0f;
+            float rootS = _map.DioramaRoot.lossyScale.y;
+            Debug.Log($"[PikachuCompanion] scale check{(battle ? " (battle)" : "")}: " +
+                      $"room = {meshPx:F1}px x {roomLossy:F5} = {meshPx * roomLossy:F3} m; " +
+                      $"diorama = {meshPx:F1}px x {dioLossy:F5} = {meshPx * dioLossy:F3} m; " +
+                      $"map root s={rootS:F3}, block={MapMode.BaseBlock * rootS:F3} m, " +
+                      $"Red={MapMode.BaseBlock / 2f * rootS:F3} m");
         }
 
         void Wander(float speed)
@@ -634,7 +690,10 @@ namespace PokemonYellowMR.Companion
 
         bool NearBody(Vector3 point, float r)
         {
-            if (_bodyCollider == null || !_bodyCollider.enabled)
+            // activeInHierarchy: the room visuals hide while the map is up;
+            // a hidden body must not be grabbable.
+            if (_bodyCollider == null || !_bodyCollider.enabled ||
+                !_bodyCollider.gameObject.activeInHierarchy)
                 return false;
             return Vector3.Distance(_bodyCollider.bounds.center, point) <= r + 0.1f;
         }

@@ -8,10 +8,20 @@ namespace PokemonYellowMR.Companion
     /// the decomp PNG) extruded into a low-poly voxel figure. One merged
     /// mesh with vertex colors, single material, pivot at the feet.
     /// Palette = PAL_YELLOWMON vivid battle set (5-bit SGB -> 8-bit).
+    ///
+    /// Scale convention (P1): the mesh is built ONCE in pixel units
+    /// (1 unit = 1 sprite px, feet-centre pivot) and shared. Each instance
+    /// gets its scale from the world it lives in: Build(metersPerPixel)
+    /// puts that factor on the "Voxels" child, so the returned root keeps
+    /// scale 1 for pose animation (offsets in meters, squash/stretch).
     /// </summary>
     public static class PikachuModel
     {
-        public const float PixelSize = 0.008f; // 40px -> 0.32m tall
+        /// <summary>Room companion: 40px -> 0.32m tall (unchanged since Phase 3).</summary>
+        public const float PixelSize = 0.008f;
+        /// <summary>Sprite frame height in px (the scale reference).</summary>
+        public const int SpriteHeightPx = PikachuSprite.Height;
+        static Mesh _sharedMesh;
         const int DepthFull = 10;
         const int DepthEdge = 6;
 
@@ -21,18 +31,35 @@ namespace PokemonYellowMR.Companion
         static readonly Color32 CheekRed = new Color32(232, 50, 50, 255);
         static readonly Color32 EyeWhite = new Color32(245, 245, 245, 255);
 
-        public static GameObject Build()
+        /// <summary>The shared pixel-unit mesh (built on first use).</summary>
+        public static Mesh SharedMesh
+        {
+            get
+            {
+                if (_sharedMesh == null)
+                    _sharedMesh = BuildMesh();
+                return _sharedMesh;
+            }
+        }
+
+        /// <summary>
+        /// One instance: root "PikachuBody" (scale 1, for poses) with a
+        /// "Voxels" child carrying the shared mesh at metersPerPixel.
+        /// </summary>
+        public static GameObject Build(float metersPerPixel)
         {
             var go = new GameObject("PikachuBody");
-            var mesh = BuildMesh();
-            var filter = go.AddComponent<MeshFilter>();
-            filter.mesh = mesh;
-            var renderer = go.AddComponent<MeshRenderer>();
+            var vox = new GameObject("Voxels");
+            vox.transform.SetParent(go.transform, false);
+            vox.transform.localScale = Vector3.one * metersPerPixel;
+            var mesh = SharedMesh;
+            var filter = vox.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            var renderer = vox.AddComponent<MeshRenderer>();
             // Custom/VoxelVC: Standard ignores vertex colors (rendered him
             // white and blown out).
-            var mat = new Material(Shader.Find("Custom/VoxelVC"));
-            renderer.material = mat;
-            var collider = go.AddComponent<BoxCollider>();
+            renderer.material = new Material(Shader.Find("Custom/VoxelVC"));
+            var collider = vox.AddComponent<BoxCollider>();
             collider.center = mesh.bounds.center;
             collider.size = mesh.bounds.size;
             return go;
@@ -60,7 +87,7 @@ namespace PokemonYellowMR.Companion
             var verts = new List<Vector3>();
             var colors = new List<Color32>();
             var tris = new List<int>();
-            float s = PixelSize;
+            float s = 1f; // pixel units: 1 unit = 1 sprite px
             float x0 = -w * s * 0.5f;
 
             // Greedy row runs of same (color, depth) -> one box each.
