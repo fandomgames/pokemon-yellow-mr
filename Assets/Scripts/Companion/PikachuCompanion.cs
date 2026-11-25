@@ -58,6 +58,7 @@ namespace PokemonYellowMR.Companion
         // diorama world pixels; the 40px front sprite is fitted onto that.
         const float DioramaSpriteWorldPx = 16f;
         const float DioramaRunSpeed = 1.2f; // diorama-local units/s (~4 blocks/s)
+        const float BattleFoeTurn = 0.35f;  // 0 = faces her, 1 = faces the foe (edge-on)
         GameObject _dioPika;
         GameObject _dioBody;
         bool _dioPlaced;
@@ -492,6 +493,18 @@ namespace PokemonYellowMR.Companion
                 t.localPosition = target; // rides battle lunges exactly
                 Vector3 look = battle ? face - target : Vector3.zero;
                 look.y = 0f;
+                // Three-quarter view in battle: facing the foe outright put
+                // the flat voxel body edge-on to her (a thin sliver). Turn
+                // mostly toward her, angled toward the foe.
+                if (battle && look.sqrMagnitude > 1e-6f && Camera.main != null)
+                {
+                    Vector3 toHead = _map.DioramaRoot.InverseTransformPoint(
+                        Camera.main.transform.position) - target;
+                    toHead.y = 0f;
+                    if (toHead.sqrMagnitude > 1e-6f)
+                        look = toHead.normalized * (1f - BattleFoeTurn) +
+                               look.normalized * BattleFoeTurn;
+                }
                 if (look.sqrMagnitude > 1e-6f)
                 {
                     t.localRotation = Quaternion.LookRotation(look.normalized, Vector3.up);
