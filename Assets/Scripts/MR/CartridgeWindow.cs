@@ -13,6 +13,7 @@ namespace PokemonYellowMR.MR
     /// thumbstick while holding resizes the window. Screen tap = Start.
     /// Zero-G room toy: thrown objects drift to a stop, clamped to the room.
     /// </summary>
+    [DefaultExecutionOrder(-50)] // claims pinches before MapMode (see PinchInput.Owner)
     public class CartridgeWindow : MonoBehaviour
     {
         public const int InteractableLayer = 8;
@@ -988,8 +989,11 @@ namespace PokemonYellowMR.MR
 
         void HandleHand(PinchInput.HandState hand, Hold hold)
         {
-            if (hand.DownThisFrame)
-                OnDown(hand, hold);
+            if (hand.DownThisFrame && !hand.OwnedByOther(this) && WindowsPinch(hand))
+            {
+                if (OnDown(hand, hold))
+                    hand.Claim(this);
+            }
             else if (hand.UpThisFrame)
                 OnUp(hand, hold);
 
@@ -999,17 +1003,36 @@ namespace PokemonYellowMR.MR
                 Follow(hand, hold);
         }
 
-        void OnDown(PinchInput.HandState hand, Hold hold)
+        /// <summary>
+        /// A pinch is the window's only if the hand is at the window, or the
+        /// ray's FIRST interactable hit is part of the window. Pinching the
+        /// map in front of (or under) the window must not grab the window.
+        /// </summary>
+        bool WindowsPinch(PinchInput.HandState hand)
+        {
+            if (GrabHit(hand.PinchPoint, NearGrabR))
+                return true;
+            Vector3 o, d;
+            if (!hand.GetRay(out o, out d))
+                return false;
+            RaycastHit hit;
+            if (!Physics.Raycast(o, d, out hit, FarRayM, 1 << InteractableLayer))
+                return false;
+            return hit.collider.transform.IsChildOf(transform);
+        }
+
+        /// <returns>true if this pinch was used (tap, button, grab).</returns>
+        bool OnDown(PinchInput.HandState hand, Hold hold)
         {
             // Tap targets first (menu/map buttons, then screen).
             if (IsWindow)
             {
                 if (TryHandleGrab(hand, hold))
-                    return;
+                    return true;
                 if (TryFireButton(_menuButton, hand))
-                    return;
+                    return true;
                 if (TryFireButton(_mapButton, hand))
-                    return;
+                    return true;
                 Vector3 tapPoint;
                 bool tapFar;
                 float tapDist;
@@ -1026,15 +1049,15 @@ namespace PokemonYellowMR.MR
                     hold.pendingTap = true;
                     hold.pendingPoint = tapPoint;
                     hold.pendingTime = Time.unscaledTime;
-                    return;
+                    return true;
                 }
             }
 
 
             // Grab: near sphere, else far ray.
             if (TryNearGrab(hand, hold))
-                return;
-            TryFarGrab(hand, hold);
+                return true;
+            return TryFarGrab(hand, hold);
         }
 
         void UpdateButtonPoke()

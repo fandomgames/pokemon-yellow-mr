@@ -2621,8 +2621,12 @@ namespace PokemonYellowMR.Map
 
         void OnDown(PinchInput.HandState hand, Hold hold)
         {
+            // The window decides first; a pinch it took is not the map's.
+            if (hand.OwnedByOther(this))
+                return;
             if (NearHit(_grabCollider, hand.PinchPoint, NearGrabR))
             {
+                hand.Claim(this);
                 hold.active = true;
                 hold.far = false;
                 hold.dist = 0f;
@@ -2637,6 +2641,7 @@ namespace PokemonYellowMR.Map
                 return;
             if (hit.collider != _grabCollider)
                 return;
+            hand.Claim(this);
             hold.active = true;
             hold.far = true;
             hold.dist = hit.distance;

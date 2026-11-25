@@ -11,6 +11,8 @@ namespace PokemonYellowMR.Inputs
     /// (trigger value = pinch strength, device pose = ray).
     /// Pinch calibration: 8cm thumb-index = 0, 2cm = 1.
     /// </summary>
+    // Input before its consumers; the window (-50) then decides before the map.
+    [DefaultExecutionOrder(-100)]
     public class PinchInput : MonoBehaviour
     {
         public static PinchInput I { get; private set; }
@@ -69,6 +71,26 @@ namespace PokemonYellowMR.Inputs
             /// </summary>
             public Vector3 PokePoint;
             public bool HasPokePoint;
+            /// <summary>
+            /// Who took this pinch (window, map, ...). Cleared on each new
+            /// pinch. One pinch moves ONE thing: the window and the map used
+            /// to both grab it and move together ("tethered").
+            /// </summary>
+            public object Owner;
+
+            /// <summary>Take this pinch unless someone else already has it.</summary>
+            public bool Claim(object who)
+            {
+                if (Owner != null && !ReferenceEquals(Owner, who))
+                    return false;
+                Owner = who;
+                return true;
+            }
+
+            public bool OwnedByOther(object who)
+            {
+                return Owner != null && !ReferenceEquals(Owner, who);
+            }
 
             Vector3 _rayO;
             Vector3 _rayD = Vector3.forward;
@@ -201,6 +223,7 @@ namespace PokemonYellowMR.Inputs
                 {
                     IsPinching = true;
                     DownThisFrame = true;
+                    Owner = null;
                     _downTime = Time.unscaledTime;
                     _downPoint = PinchPoint;
                 }

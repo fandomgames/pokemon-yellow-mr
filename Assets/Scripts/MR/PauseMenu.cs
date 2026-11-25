@@ -138,11 +138,11 @@ namespace PokemonYellowMR.MR
             {
                 if (Camera.main == null)
                     return;
+                // Map and window are independent: recentring the map leaves
+                // the window where she put it.
                 if (_mapMode != null && _mapMode.IsActive)
                 {
                     _mapMode.PlaceInFront();
-                    if (_window != null)
-                        _window.PlaceAbove(_mapMode.transform.position, Camera.main.transform);
                 }
                 else if (_window != null)
                 {
