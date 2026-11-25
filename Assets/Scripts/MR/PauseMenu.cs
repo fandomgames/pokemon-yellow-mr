@@ -123,6 +123,7 @@ namespace PokemonYellowMR.MR
             title.alignment = TextAlignment.Center;
             title.color = new Color(0.75f, 0.12f, 0.12f);
             title.text = "PAUSED";
+            Button3D.DepthTestText(title);
 
             // START-menu list rows, full width, top to bottom.
             Vector3 rs = new Vector3(0.58f, 0.042f, 0.02f);
@@ -274,6 +275,7 @@ namespace PokemonYellowMR.MR
             tm.alignment = TextAlignment.Center;
             tm.color = color;
             tm.text = text;
+            Button3D.DepthTestText(tm);
             return tm;
         }
 
@@ -318,13 +320,34 @@ namespace PokemonYellowMR.MR
             }
         }
 
+        const float MenuDist = 0.9f;         // default distance (unchanged)
+        const float MinMenuDist = 0.3f;      // never closer than this
+        const float WindowClearance = 0.12f; // gap kept in front of the window
+        const float WindowOverlapDeg = 45f;  // window this close to centre = overlap
+
         void Place()
         {
             Camera head = Camera.main;
             if (head == null)
                 return;
             Transform ht = head.transform;
-            transform.position = ht.position + ht.forward * 0.9f - ht.up * 0.05f;
+            // Open in FRONT of the game window, never behind it: at a fixed
+            // 0.9m the menu landed behind a window she had pulled closer, so
+            // the two UIs overlapped (the "doubled" menu). If the window is in
+            // view and not well behind the menu spot, come in just in front of
+            // it and scale down so the menu keeps the same apparent size.
+            float dist = MenuDist;
+            if (_window != null && _window.isActiveAndEnabled)
+            {
+                Vector3 toWin = _window.transform.position - ht.position;
+                float along = Vector3.Dot(toWin, ht.forward);
+                bool inView = along > 0.05f &&
+                              Vector3.Angle(ht.forward, toWin) < WindowOverlapDeg;
+                if (inView && along < MenuDist + WindowClearance)
+                    dist = Mathf.Max(MinMenuDist, along - WindowClearance);
+            }
+            transform.localScale = Vector3.one * (dist / MenuDist);
+            transform.position = ht.position + ht.forward * dist - ht.up * (0.05f * dist / MenuDist);
             transform.rotation = ht.rotation;
         }
 

@@ -109,10 +109,32 @@ namespace PokemonYellowMR.MR
             b._label.alignment = leftAlign ? TextAlignment.Left : TextAlignment.Center;
             b._label.color = TextColor;
             b._label.text = text;
+            DepthTestText(b._label);
             b._plateBase = plate.transform.localPosition;
             b._labelBase = tgo.transform.localPosition;
             b._cursorBase = b._cursor.transform.localPosition;
             return b;
+        }
+
+        /// <summary>
+        /// Swap a TextMesh onto Custom/Text3D (depth-tested). The default
+        /// font material draws through everything: the pause menu's rows
+        /// printed over the game screen in front of them ("doubled" menu),
+        /// and the window's MAP/MENU labels printed over the menu card.
+        /// </summary>
+        public static void DepthTestText(TextMesh tm)
+        {
+            if (tm == null)
+                return;
+            if (tm.font == null)
+                tm.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var shader = Shader.Find("Custom/Text3D");
+            var mr = tm.GetComponent<MeshRenderer>();
+            if (shader == null || mr == null || tm.font == null || tm.font.material == null)
+                return;
+            var m = new Material(shader);
+            m.mainTexture = tm.font.material.mainTexture;
+            mr.material = m;
         }
 
         public void SetText(string s)
