@@ -303,7 +303,7 @@ namespace PokemonYellowMR.Map
             _blobFilter = new GameObject("BoxBlobs").AddComponent<MeshFilter>();
             _blobFilter.transform.SetParent(_root.transform, false);
             var br = _blobFilter.gameObject.AddComponent<MeshRenderer>();
-            var bmat = new Material(Shader.Find("Unlit/Transparent"));
+            var bmat = new Material(Shader.Find("Custom/TintTransparent"));
             bmat.mainTexture = BlobTexture();
             bmat.color = new Color(0f, 0f, 0f, 0.30f);
             br.material = bmat;
@@ -333,7 +333,7 @@ namespace PokemonYellowMR.Map
             _fadeQuad.transform.SetParent(_root.transform, false);
             _fadeQuad.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             Destroy(_fadeQuad.GetComponent<Collider>());
-            _fadeMat = new Material(Shader.Find("Unlit/Transparent"));
+            _fadeMat = new Material(Shader.Find("Custom/TintTransparent"));
             _fadeMat.color = new Color(0f, 0f, 0f, 0f);
             _fadeQuad.GetComponent<MeshRenderer>().material = _fadeMat;
             _fadeQuad.SetActive(false);
@@ -390,7 +390,7 @@ namespace PokemonYellowMR.Map
             blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             blob.transform.localScale = new Vector3(blobSize, blobSize, 1f);
             Destroy(blob.GetComponent<Collider>());
-            var bm = new Material(Shader.Find("Unlit/Transparent"));
+            var bm = new Material(Shader.Find("Custom/TintTransparent"));
             bm.mainTexture = BlobTexture();
             bm.color = new Color(0f, 0f, 0f, 0.38f);
             blob.GetComponent<MeshRenderer>().material = bm;
@@ -722,6 +722,25 @@ namespace PokemonYellowMR.Map
                 new Color32(250, 80, 80, 255),
                 new Color32(60, 30, 30, 255),
             };
+        }
+
+        const float BlankGroundLum = 0.85f;  // shade 0 brighter than this = blank white
+        const float BlankGroundTint = 0.35f; // blend toward the palette's own shade 1
+
+        /// <summary>
+        /// P3: Game Boy ground is mostly shade 0 (pure white). On a floor-sized
+        /// diorama that reads as a blank white slab, so a near-white shade 0
+        /// is tinted toward the map's own shade 1. OVERWORLD's tan is already
+        /// dark enough and is left alone.
+        /// </summary>
+        static Color32[] TintBlankGround(Color32[] pal)
+        {
+            if (pal == null || pal.Length < 2 || GradeLum(pal[0]) <= BlankGroundLum)
+                return pal;
+            var t = (Color32[])pal.Clone();
+            t[0] = Color32.Lerp(pal[0], pal[1], BlankGroundTint);
+            t[0].a = 255;
+            return t;
         }
 
         static Color32[] TanGroundPalette()
@@ -1406,6 +1425,7 @@ namespace PokemonYellowMR.Map
             Color32[] palGround = GradeForDiorama(!ts.water ? MapData.PaletteColors(mapPalId)
                 : ts.name == "OVERWORLD" ? TanGroundPalette()
                 : MapData.CgbColors(mapPalId), !ts.water);
+            palGround = TintBlankGround(palGround);
             var flowerBlocks = new HashSet<int>();
             if (ts.water && ts.name == "OVERWORLD")
             {
@@ -1720,7 +1740,10 @@ namespace PokemonYellowMR.Map
                         }
                         if (!solid)
                             continue;
-                        float x0 = o.x + bx * BaseBlock - 0.03f;
+                        // Mirror X like BuildFloorMesh (-x - width): unmirrored,
+                        // each shadow landed on the opposite side of the map,
+                        // over open paths instead of under its block.
+                        float x0 = -(o.x + (bx + 1) * BaseBlock) - 0.03f;
                         float z0 = o.y + by * BaseBlock - 0.03f;
                         float s = BaseBlock + 0.06f;
                         int vi = verts.Count;
@@ -2237,7 +2260,7 @@ namespace PokemonYellowMR.Map
             blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             blob.transform.localScale = new Vector3(wM * 0.9f, wM * 0.9f, 1f);
             Destroy(blob.GetComponent<Collider>());
-            var bm = new Material(Shader.Find("Unlit/Transparent"));
+            var bm = new Material(Shader.Find("Custom/TintTransparent"));
             bm.mainTexture = BlobTexture();
             bm.color = new Color(0f, 0f, 0f, 0.38f);
             blob.GetComponent<MeshRenderer>().material = bm;

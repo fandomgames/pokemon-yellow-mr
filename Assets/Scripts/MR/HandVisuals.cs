@@ -105,7 +105,7 @@ namespace PokemonYellowMR.MR
         {
             if (_shadowMat == null)
             {
-                _shadowMat = new Material(Shader.Find("Unlit/Transparent"));
+                _shadowMat = new Material(Shader.Find("Custom/TintTransparent"));
                 _shadowMat.mainTexture = PokemonYellowMR.Map.MapMode.BlobTexture();
                 // Game Boy darkest shade, soft.
                 _shadowMat.color = new Color(8f / 255f, 24f / 255f, 32f / 255f, 0.55f);

@@ -141,7 +141,7 @@ namespace PokemonYellowMR.Companion
             _blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             _blob.transform.localScale = new Vector3(0.30f, 0.30f, 1f);
             Object.Destroy(_blob.GetComponent<Collider>());
-            var blobMat = new Material(Shader.Find("Unlit/Transparent"));
+            var blobMat = new Material(Shader.Find("Custom/TintTransparent"));
             blobMat.mainTexture = MapMode.BlobTexture();
             blobMat.color = new Color(0f, 0f, 0f, 0.38f);
             _blob.GetComponent<MeshRenderer>().material = blobMat;
@@ -152,7 +152,7 @@ namespace PokemonYellowMR.Companion
 
         static Material IconMaterial(Texture2D tex)
         {
-            var m = new Material(Shader.Find("Unlit/Transparent"));
+            var m = new Material(Shader.Find("Custom/TintTransparent"));
             m.mainTexture = tex;
             return m;
         }

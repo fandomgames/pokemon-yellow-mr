@@ -28,7 +28,7 @@ namespace PokemonYellowMR.UI
             _bg.transform.localPosition = Vector3.zero;
             _bg.transform.localScale = new Vector3(1.0f, 0.55f, 1f);
             Destroy(_bg.GetComponent<Collider>());
-            var bm = new Material(Shader.Find("Unlit/Transparent"));
+            var bm = new Material(Shader.Find("Custom/TintTransparent"));
             bm.color = new Color(0.02f, 0.02f, 0.03f, 0.85f);
             _bg.GetComponent<MeshRenderer>().material = bm;
 
