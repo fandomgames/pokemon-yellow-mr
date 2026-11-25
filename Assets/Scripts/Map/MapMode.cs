@@ -152,6 +152,10 @@ namespace PokemonYellowMR.Map
 
         /// <summary>One Game Boy world pixel in diorama-root local units (a block = 32px).</summary>
         public const float WorldPixelLocal = BaseBlock / 32f;
+        /// <summary>Battle mon voxel size (root-local m per sprite px).
+        /// 0.006: a 56px front sprite is ~1.1 blocks, Pikachu's back ~0.2 m,
+        /// over Red (0.15) but under the houses. Was 0.0125 (2+ blocks).</summary>
+        public const float BattlePixelLocal = 0.006f;
 
         GameObject _enemyFig;
         int _playerBuiltSpecies = -1;
@@ -974,6 +978,8 @@ namespace PokemonYellowMR.Map
             tris.Add(i + 3);
         }
 
+        const float ArenaNearCells = 8f;
+
         bool FindArena(out Vector3 enemySpot, out Vector3 playerSpot)
         {
             enemySpot = Vector3.zero;
@@ -984,8 +990,16 @@ namespace PokemonYellowMR.Map
             int H = _map.h * 2;
             int fx = Mathf.Clamp(_redX, 0, W - 1);
             int fy = Mathf.Clamp(_redY, 0, H - 1);
-            // Wide 3x6 then narrow 1x4: {w, h, enemyX, enemyY, playerX, playerY}.
-            int[][] shapes = { new int[] { 3, 6, 1, 1, 1, 4 }, new int[] { 1, 4, 0, 0, 0, 3 } };
+            // {w, h, enemyX, enemyY, playerX, playerY}. Cell x grows to her
+            // right, cell y toward her (the diorama faces her). Side-on first,
+            // Game Boy layout: her mon near-left, the foe far-right, so neither
+            // hides behind the other. Old along-the-view shapes are a last resort.
+            int[][] shapes = {
+                new int[] { 6, 3, 4, 0, 1, 2 },
+                new int[] { 4, 2, 3, 0, 0, 1 },
+                new int[] { 4, 1, 3, 0, 0, 0 },
+                new int[] { 3, 6, 1, 1, 1, 4 },
+                new int[] { 1, 4, 0, 0, 0, 3 } };
             foreach (bool needClear in new bool[] { true, false })
             foreach (int[] s in shapes)
             {
@@ -1009,11 +1023,14 @@ namespace PokemonYellowMR.Map
                         }
                         if (!ok)
                             continue;
-                        if (needClear && !ArenaGrassFree(x, y, sw, sh))
-                            continue;
                         float dx = x + sw / 2f - (fx + 0.5f);
                         float dy = y + sh / 2f - (fy + 0.5f);
                         float d = dx * dx + dy * dy;
+                        // Grass-free only counts near Red: a wild battle is in
+                        // grass, and a clear patch at the far map edge is worse.
+                        if (needClear && (d > ArenaNearCells * ArenaNearCells ||
+                                          !ArenaGrassFree(x, y, sw, sh)))
+                            continue;
                         if (d < bestD)
                         {
                             bestD = d;
@@ -2124,6 +2141,17 @@ namespace PokemonYellowMR.Map
             UpdateHpBar(0, b.playerHp, b.playerMax);
             UpdateHpBar(1, b.enemyHp, b.enemyMax);
             UpdateLunges();
+            // Voxel fighters turn (yaw only) to face her, like NPCs, so the
+            // foe is never seen edge-on. The companion stand-in is an empty
+            // anchor; PikachuCompanion turns the real Pikachu to the foe.
+            Camera head = Camera.main;
+            if (head != null)
+            {
+                if (_enemyFig != null)
+                    FaceToward(_enemyFig.transform, head.transform.position);
+                if (_playerFig != null && !_playerIsStandIn)
+                    FaceToward(_playerFig.transform, head.transform.position);
+            }
         }
 
         void EnsureFighter(int side, int species, bool back)
@@ -2159,9 +2187,10 @@ namespace PokemonYellowMR.Map
             Vector3 playerSpot;
             if (!FindArena(out enemySpot, out playerSpot))
             {
+                // Side-on around Red: local -x is her right, +z toward her.
                 Vector3 anchor = _redTarget;
-                playerSpot = anchor + new Vector3(0f, 0f, BaseBlock);
-                enemySpot = anchor + new Vector3(0f, 0f, -BaseBlock);
+                playerSpot = anchor + new Vector3(BaseBlock * 0.5f, 0f, BaseBlock * 0.4f);
+                enemySpot = anchor + new Vector3(-BaseBlock * 0.5f, 0f, -BaseBlock * 0.4f);
             }
             fig.transform.localPosition = side == 0 ? playerSpot : enemySpot;
             BuildHpBar(side, fig);
@@ -2172,7 +2201,7 @@ namespace PokemonYellowMR.Map
         {
             MonEntry mon = MapData.GetMon(species);
             MonPic pic = mon != null ? mon.back : null;
-            _standInHeight = pic != null && pic.h > 0 ? pic.h * 0.0125f : 0.4f;
+            _standInHeight = pic != null && pic.h > 0 ? pic.h * BattlePixelLocal : 0.2f;
             return new GameObject("PlayerMon(Companion)");
         }
 
@@ -2185,7 +2214,7 @@ namespace PokemonYellowMR.Map
             if (pic == null || pic.w <= 0)
                 return null;
             byte[] shades = MapData.Decode(pic.px);
-            float voxM = 0.0125f;
+            float voxM = BattlePixelLocal;
             Mesh mesh = MonVoxel.BuildMesh(shades,
                 PaperMask(shades, pic.w, pic.h, back), pic.w, pic.h,
                 MapData.CgbColors(mon.pal), voxM);
@@ -2222,7 +2251,7 @@ namespace PokemonYellowMR.Map
             var bg = GameObject.CreatePrimitive(PrimitiveType.Quad);
             bg.name = "HpBg";
             bg.transform.SetParent(bar.transform, false);
-            bg.transform.localScale = new Vector3(0.26f, 0.035f, 1f);
+            bg.transform.localScale = new Vector3(0.18f, 0.026f, 1f);
             Destroy(bg.GetComponent<Collider>());
             var bm = new Material(Shader.Find("Unlit/Color"));
             bm.color = new Color(0.05f, 0.05f, 0.08f);
@@ -2261,12 +2290,12 @@ namespace PokemonYellowMR.Map
             float pct = max > 0 ? Mathf.Clamp01((float)hp / max) : 0f;
             float figH = side == 0 && _playerIsStandIn ? _standInHeight : FigureBounds(fig).size.y;
             bar.transform.localPosition = fig.transform.localPosition +
-                                          new Vector3(0f, figH + 0.09f, 0f);
+                                          new Vector3(0f, figH + 0.05f, 0f);
             Camera head = Camera.main;
             if (head != null)
                 FaceToward(bar.transform, head.transform.position);
-            fg.transform.localScale = new Vector3(Mathf.Max(0.001f, 0.24f * pct), 0.022f, 1f);
-            fg.transform.localPosition = new Vector3(-0.12f * (1f - pct), 0f, -0.001f);
+            fg.transform.localScale = new Vector3(Mathf.Max(0.001f, 0.165f * pct), 0.016f, 1f);
+            fg.transform.localPosition = new Vector3(-0.0825f * (1f - pct), 0f, -0.001f);
             fg.material.color = pct > 0.5f ? new Color(0.2f, 0.8f, 0.2f)
                 : pct > 0.2f ? new Color(0.95f, 0.85f, 0.2f) : new Color(0.9f, 0.2f, 0.2f);
         }
