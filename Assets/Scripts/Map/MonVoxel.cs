@@ -12,8 +12,11 @@ namespace PokemonYellowMR.Map
     /// </summary>
     public static class MonVoxel
     {
-        const int DepthFull = 10;
-        const int DepthEdge = 6;
+        // P2: depth capped (was 10/6) and only the face (-Z, toward her once
+        // MapMode turns the fighter) carries sprite colours; every other face
+        // is the mon's body colour, so pixels can't sweep into stripes.
+        const int DepthFull = 3;
+        const int DepthEdge = 2;
 
         public static Mesh BuildMesh(byte[] shades, bool[] paper, int w, int h,
             Color32[] pal4, float s)
@@ -40,6 +43,9 @@ namespace PokemonYellowMR.Map
             var colors = new List<Color32>();
             var tris = new List<int>();
             float x0 = -w * s * 0.5f;
+            // Body colour = the palette's light shade (Gen 1: 0 white,
+            // 1 light, 2 dark, 3 black) -- the mon's main tone.
+            Color32 body = new Color32(pal4[1].r, pal4[1].g, pal4[1].b, 255);
             for (int y = 0; y < h; y++)
             {
                 int x = 0;
@@ -64,7 +70,7 @@ namespace PokemonYellowMR.Map
                     Color32 c = isPaper
                         ? new Color32(pal4[0].r, pal4[0].g, pal4[0].b, 255)
                         : pal4[sh];
-                    AddBox(verts, colors, tris, c,
+                    AddBox(verts, colors, tris, c, body,
                         x0 + x * s, (h - 1 - y) * s,
                         (x1 - x) * s, s, depth[x, y] * s);
                     x = x1;
@@ -101,7 +107,7 @@ namespace PokemonYellowMR.Map
         }
 
         static void AddBox(List<Vector3> verts, List<Color32> colors, List<int> tris,
-            Color32 color, float x, float y, float w, float h, float d)
+            Color32 color, Color32 side, float x, float y, float w, float h, float d)
         {
             float z0 = -d * 0.5f;
             float z1 = d * 0.5f;
@@ -113,12 +119,13 @@ namespace PokemonYellowMR.Map
             Vector3 v101 = new Vector3(x + w, y, z1);
             Vector3 v111 = new Vector3(x + w, y + h, z1);
             Vector3 v011 = new Vector3(x, y + h, z1);
-            Quad(verts, colors, tris, color, v001, v101, v111, v011);
+            // +Z (back), -Z (face, toward her), +X, -X, +Y, -Y.
+            Quad(verts, colors, tris, side, v001, v101, v111, v011);
             Quad(verts, colors, tris, color, v100, v000, v010, v110);
-            Quad(verts, colors, tris, color, v101, v100, v110, v111);
-            Quad(verts, colors, tris, color, v000, v001, v011, v010);
-            Quad(verts, colors, tris, color, v011, v111, v110, v010);
-            Quad(verts, colors, tris, color, v000, v100, v101, v001);
+            Quad(verts, colors, tris, side, v101, v100, v110, v111);
+            Quad(verts, colors, tris, side, v000, v001, v011, v010);
+            Quad(verts, colors, tris, side, v011, v111, v110, v010);
+            Quad(verts, colors, tris, side, v000, v100, v101, v001);
         }
 
         static void Quad(List<Vector3> verts, List<Color32> colors, List<int> tris,
