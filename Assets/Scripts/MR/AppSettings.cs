@@ -26,8 +26,36 @@ namespace PokemonYellowMR.MR
         const string KCore = "pxy_core"; // 1 = gambatte (default), 0 = UnityGB
         const string KDebug = "pxy_debug"; // 1 = on, 0 = off (default)
         const string KMapHeight = "pxy_map_height"; // meters, 0-1.2
+        // Diorama placement: its own keys, independent of the window's.
+        const string KMapHas = "pxy_map_has";
+        const string KMapPos = "pxy_map_pos"; // x,z (height comes from MapHeight)
+        const string KMapYaw = "pxy_map_yaw"; // degrees
 
         public static bool HasWindowPlacement => PlayerPrefs.GetInt(KWinHas, 0) == 1;
+
+        public static void SaveMapPlacement(Vector3 pos, float yawDeg)
+        {
+            PlayerPrefs.SetInt(KMapHas, 1);
+            PlayerPrefs.SetString(KMapPos, $"{pos.x},{pos.z}");
+            PlayerPrefs.SetFloat(KMapYaw, yawDeg);
+            PlayerPrefs.Save();
+        }
+
+        public static bool LoadMapPlacement(out float x, out float z, out float yawDeg)
+        {
+            x = z = yawDeg = 0f;
+            if (PlayerPrefs.GetInt(KMapHas, 0) != 1)
+                return false;
+            string[] p = PlayerPrefs.GetString(KMapPos, "").Split(',');
+            if (p.Length != 2 ||
+                !float.TryParse(p[0], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out x) ||
+                !float.TryParse(p[1], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out z))
+                return false;
+            yawDeg = PlayerPrefs.GetFloat(KMapYaw, 0f);
+            return true;
+        }
 
         public static void SaveWindowPlacement(Vector3 pos, Quaternion rot, float scaleF, bool isWindow)
         {

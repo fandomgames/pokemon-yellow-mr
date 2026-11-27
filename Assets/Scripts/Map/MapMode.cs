@@ -477,7 +477,11 @@ namespace PokemonYellowMR.Map
                 return;
             if (!_placed)
             {
-                PlaceInFront();
+                // The map's OWN saved spot -- never the window's. Without a
+                // save it was placed in front of her head, i.e. wherever the
+                // window was when she pressed the window's MAP button.
+                if (!RestorePlacement())
+                    PlaceInFront();
                 _placed = true;
             }
             if (_bridge != null && _bridge.Current.readable)
@@ -554,6 +558,31 @@ namespace PokemonYellowMR.Map
             transform.position = head.transform.position + fwd * (0.5f + depth / 2f);
             transform.position = new Vector3(transform.position.x, _heightY, transform.position.z);
             transform.rotation = Quaternion.LookRotation(-fwd, Vector3.up);
+            SavePlacement();
+        }
+
+        const float RestoreMaxDist = 3f; // same reach limit as dragging
+
+        bool RestorePlacement()
+        {
+            float x, z, yaw;
+            if (!PokemonYellowMR.MR.AppSettings.LoadMapPlacement(out x, out z, out yaw))
+                return false;
+            Camera head = Camera.main;
+            if (head != null)
+            {
+                Vector3 hp = head.transform.position;
+                if (new Vector2(x - hp.x, z - hp.z).magnitude > RestoreMaxDist)
+                    return false; // out of reach (moved rooms / recentered): place fresh
+            }
+            transform.position = new Vector3(x, _heightY, z);
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            return true;
+        }
+
+        void SavePlacement()
+        {
+            PokemonYellowMR.MR.AppSettings.SaveMapPlacement(transform.position, transform.eulerAngles.y);
         }
 
         void HandleMapChanged(int mapId)
@@ -2612,7 +2641,11 @@ namespace PokemonYellowMR.Map
             if (hand.DownThisFrame)
                 OnDown(hand, hold);
             else if (hand.UpThisFrame)
+            {
+                if (hold.active)
+                    SavePlacement(); // let go of the map: remember its spot
                 hold.active = false;
+            }
             if (hold.active && !_resizing)
                 Follow(hand, hold);
             if (!_leftHold.active && !_rightHold.active)
