@@ -151,7 +151,7 @@ namespace PokemonYellowMR.MR
             });
             _btnRate = AddRow(3, rs, "RATE", CycleRate);
             _btnRes = AddRow(4, rs, "RES", CycleRes);
-            _btnVol = AddRow(5, rs, "VOLUME", () => BumpVolume(0.1f));
+            _btnVol = AddRow(5, rs, "VOLUME", () => BumpVolume(10));
             _btnHud = AddRow(6, rs, "HUD", () =>
             {
                 _window.HudOn = !_window.HudOn;
@@ -419,7 +419,7 @@ namespace PokemonYellowMR.MR
                 _selected >= 0 && _selected < _buttons.Count &&
                 _buttons[_selected] == _btnVol)
             {
-                BumpVolume(wantX > 0 ? 0.1f : -0.1f);
+                BumpVolume(wantX > 0 ? 10 : -10);
             }
             _navHeldX = wantX;
 
@@ -680,15 +680,23 @@ namespace PokemonYellowMR.MR
             RefreshLabels();
         }
 
-        void BumpVolume(float d)
+        /// <summary>
+        /// P5: steps in whole percents (float 0.1 steps drifted: 90% + 10%
+        /// = 100.00001% wrapped to 0, so 100% was unreachable). Going up
+        /// past 100% wraps to 10%, never silently to mute (one tap at the
+        /// default 100% used to mute and save 0%). D-pad left still reaches
+        /// 0%; left from 0% wraps to 100%.
+        /// </summary>
+        void BumpVolume(int deltaPct)
         {
             if (_runner == null || _runner.Core == null)
                 return;
-            float v = _runner.Core.Volume + d;
-            if (v > 1f)
-                v = 0f;
-            if (v < 0f)
-                v = 1f;
+            int pct = Mathf.RoundToInt(_runner.Core.Volume * 100f) + deltaPct;
+            if (pct > 100)
+                pct = 10;
+            if (pct < 0)
+                pct = 100;
+            float v = pct / 100f;
             _runner.Core.Volume = v;
             AppSettings.Volume = v;
             RefreshLabels();
@@ -715,7 +723,7 @@ namespace PokemonYellowMR.MR
             }
             _btnRes.SetText(rs > 0f ? $"RES {rs:0.0}" : "RES n/a");
             float v = (_runner != null && _runner.Core != null) ? _runner.Core.Volume : 1f;
-            _btnVol.SetText($"VOLUME {(int)(v * 100f)}%");
+            _btnVol.SetText($"VOLUME {Mathf.RoundToInt(v * 100f)}%");
             _btnHud.SetText(_window.HudOn ? "HUD ON" : "HUD OFF");
             _btnPika.SetText(AppSettings.CompanionEnabled ? "PIKA ON" : "PIKA OFF");
             _btnCore.SetText("CORE " + AppSettings.CoreName(AppSettings.CoreChoice) + "*");

@@ -103,6 +103,23 @@ namespace PokemonYellowMR.MR
                 float.Parse(p[2]), float.Parse(p[3]));
         }
 
+        const string KVolumeReset = "pxy_volume_reset_p5";
+
+        /// <summary>
+        /// P5 one-time reset: the old VOLUME control could save 0% (or a
+        /// level it couldn't climb back from). The first launch of this build
+        /// sets 100%, once; after that her own setting is never overridden.
+        /// </summary>
+        public static void ResetVolumeOnce()
+        {
+            if (PlayerPrefs.GetInt(KVolumeReset, 0) == 1)
+                return;
+            PlayerPrefs.SetFloat(KVolume, 1f);
+            PlayerPrefs.SetInt(KVolumeReset, 1);
+            PlayerPrefs.Save();
+            UnityEngine.Debug.Log("[AppSettings] P5: volume reset to 100% (one time).");
+        }
+
         public static float Volume
         {
             get => Mathf.Clamp01(PlayerPrefs.GetFloat(KVolume, 1f));

@@ -228,6 +228,7 @@ namespace PokemonYellowMR.Emulator
             }
 
             Core = core;
+            PokemonYellowMR.MR.AppSettings.ResetVolumeOnce();
             Core.Volume = PokemonYellowMR.MR.AppSettings.Volume;
             _speed = PokemonYellowMR.MR.AppSettings.Speed;
             ApplyAudioMute();
