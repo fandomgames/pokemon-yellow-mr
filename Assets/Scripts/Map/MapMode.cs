@@ -1173,6 +1173,15 @@ namespace PokemonYellowMR.Map
                 }
             }
             float lipH = 0.05f * BaseBlock;
+            // Outdoor towns: houses become real buildings (upright front
+            // wall + sloped roof); everything else solid is a low obstacle.
+            bool[,] tileSolid = null;
+            bool[,] inBuilding = null;
+            if (ts.name == "OVERWORLD")
+            {
+                tileSolid = SolidTiles(map, ts, blk, bst, walk, shore);
+                inBuilding = BuildBuildings(map, blk, bst, tileSolid, o, aw, ah, verts, uvs, colors, tris);
+            }
             for (int by = 0; by < map.h; by++)
             {
                 for (int bx = 0; bx < map.w; bx++)
@@ -1196,16 +1205,31 @@ namespace PokemonYellowMR.Map
                                     int tile = bst[b * 16 + (ccy * 2 + ty) * 4 + ccx * 2 + tx];
                                     if (walk.Contains(tile))
                                         continue;
+                                    int gtx = bx * 4 + ccx * 2 + tx;
+                                    int gty = by * 4 + ccy * 2 + ty;
+                                    if (inBuilding != null && inBuilding[gtx, gty])
+                                        continue; // part of a building mesh
                                     int sh = SolidHeightPx(solidCell, map.w * 2, map.h * 2,
                                         bx * 2 + ccx, by * 2 + ccy);
+                                    float inset = 0f;
+                                    if (tileSolid != null)
+                                    {
+                                        // Outdoor non-building solids (fences, posts,
+                                        // signs, rocks): low, and lone posts thin --
+                                        // they were 10-20px towers.
+                                        sh = LowObstaclePx;
+                                        if (LoneTile(tileSolid, gtx, gty))
+                                            inset = TileSize * 0.25f;
+                                    }
                                     float cheh = sh * BaseBlock / 32f;
                                     float u0, v0, u1, v1;
                                     BlockTileUv(b, (ccy * 2 + ty) * 4 + ccx * 2 + tx, aw, ah,
                                         out u0, out v0, out u1, out v1);
-                                    float x0 = o.x + (bx * 4 + ccx * 2 + tx) * TileSize;
-                                    float z0 = o.y + (by * 4 + ccy * 2 + ty) * TileSize;
+                                    float x0 = o.x + gtx * TileSize;
+                                    float z0 = o.y + gty * TileSize;
                                     x0 = -x0 - TileSize;
-                                    SolidBox(verts, uvs, colors, tris, x0, z0, TileSize, TileSize,
+                                    SolidBox(verts, uvs, colors, tris, x0 + inset, z0 + inset,
+                                        TileSize - 2f * inset, TileSize - 2f * inset,
                                         0f, cheh, u0, v0, u1, v1);
                                 }
                             }
@@ -1234,6 +1258,7 @@ namespace PokemonYellowMR.Map
             }
             var mesh = new Mesh();
             mesh.name = "MapSolids";
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
@@ -1311,6 +1336,237 @@ namespace PokemonYellowMR.Map
             tris.Add(i);
             tris.Add(i + 2);
             tris.Add(i + 3);
+        }
+
+        // ---------- outdoor buildings ----------
+
+        const int LowObstaclePx = 7;          // fences, posts, signs (px of 32/block)
+        const int BuildingMinW = 4;           // tiles
+        const int BuildingMinH = 4;
+        const float BuildingMinFill = 0.7f;
+        const int BuildingMaxW = 32;
+        const int BuildingMaxH = 24;
+        const int WallRows = 2;               // bottom tile rows = the front wall
+        const float RoofRiseFrac = 0.35f;     // roof rise / building depth
+
+        /// <summary>Per 8px tile: solid (rendered as a box) by the same rules as the solids loop.</summary>
+        bool[,] SolidTiles(MapEntry map, TilesetEntry ts, byte[] blk, byte[] bst,
+            HashSet<int> walk, HashSet<int> shore)
+        {
+            int W = map.w * 4, H = map.h * 4;
+            var t = new bool[W, H];
+            for (int ty = 0; ty < H; ty++)
+            {
+                for (int tx = 0; tx < W; tx++)
+                {
+                    int b = blk[(ty / 4) * map.w + tx / 4];
+                    if (IsTreeBlock(ts, b) && _quality != 2)
+                        continue;
+                    int ccx = (tx % 4) / 2, ccy = (ty % 4) / 2;
+                    int bl = bst[b * 16 + (ccy * 2 + 1) * 4 + ccx * 2];
+                    bool waterCell = ts.water && (bl == MapData.WaterTile || shore.Contains(bl));
+                    if (waterCell || walk.Contains(bl))
+                        continue;
+                    int tile = bst[b * 16 + (ty % 4) * 4 + (tx % 4)];
+                    if (walk.Contains(tile))
+                        continue;
+                    t[tx, ty] = true;
+                }
+            }
+            return t;
+        }
+
+        static bool LoneTile(bool[,] t, int x, int y)
+        {
+            int W = t.GetLength(0), H = t.GetLength(1);
+            bool n = y > 0 && t[x, y - 1], s = y < H - 1 && t[x, y + 1];
+            bool w = x > 0 && t[x - 1, y], e = x < W - 1 && t[x + 1, y];
+            return !n && !s && !w && !e;
+        }
+
+        /// <summary>
+        /// Houses: a large, filled clump of solid tiles. Each column's bottom
+        /// WallRows tiles stand up as the front wall (door/windows, facing
+        /// her), the rows above become a roof sloping up toward the back,
+        /// with side and back walls closing the shape. Returns the tiles it
+        /// took over so the box loop skips them.
+        /// </summary>
+        bool[,] BuildBuildings(MapEntry map, byte[] blk, byte[] bst, bool[,] solid, Vector2 o,
+            float aw, float ah, List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris)
+        {
+            int W = solid.GetLength(0), H = solid.GetLength(1);
+            var taken = new bool[W, H];
+            var seen = new bool[W, H];
+            var stack = new Stack<Vector2Int>();
+            var cells = new List<Vector2Int>();
+            int count = 0;
+            for (int sy = 0; sy < H; sy++)
+            {
+                for (int sx = 0; sx < W; sx++)
+                {
+                    if (!solid[sx, sy] || seen[sx, sy])
+                        continue;
+                    cells.Clear();
+                    seen[sx, sy] = true;
+                    stack.Push(new Vector2Int(sx, sy));
+                    int minX = sx, maxX = sx, minY = sy, maxY = sy;
+                    while (stack.Count > 0)
+                    {
+                        Vector2Int p = stack.Pop();
+                        cells.Add(p);
+                        minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x);
+                        minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int nx = p.x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                            int ny = p.y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                            if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen[nx, ny] || !solid[nx, ny])
+                                continue;
+                            seen[nx, ny] = true;
+                            stack.Push(new Vector2Int(nx, ny));
+                        }
+                    }
+                    int bw = maxX - minX + 1, bh = maxY - minY + 1;
+                    if (bw < BuildingMinW || bh < BuildingMinH || bw > BuildingMaxW || bh > BuildingMaxH ||
+                        cells.Count < BuildingMinFill * bw * bh)
+                        continue;
+                    var inComp = new bool[bw, bh];
+                    foreach (Vector2Int c in cells)
+                        inComp[c.x - minX, c.y - minY] = true;
+                    for (int cx = 0; cx < bw; cx++)
+                    {
+                        int top = -1, bottom = -1;
+                        for (int cy = 0; cy < bh; cy++)
+                        {
+                            if (!inComp[cx, cy])
+                                continue;
+                            if (top < 0)
+                                top = cy;
+                            bottom = cy;
+                        }
+                        if (top < 0)
+                            continue;
+                        int tx = minX + cx;
+                        bool westOpen = cx == 0 || !ColumnMatches(inComp, cx - 1, top, bottom);
+                        bool eastOpen = cx == bw - 1 || !ColumnMatches(inComp, cx + 1, top, bottom);
+                        BuildingColumn(map, blk, bst, o, aw, ah, tx, minY + top, minY + bottom,
+                            westOpen, eastOpen, verts, uvs, colors, tris);
+                        for (int cy = top; cy <= bottom; cy++)
+                            taken[tx, minY + cy] = true;
+                    }
+                    count++;
+                }
+            }
+            if (count > 0)
+                Debug.Log($"[MapMode] {count} building(s) on {map.name}");
+            return taken;
+        }
+
+        static bool ColumnMatches(bool[,] inComp, int cx, int top, int bottom)
+        {
+            int bh = inComp.GetLength(1);
+            int t = -1, b = -1;
+            for (int cy = 0; cy < bh; cy++)
+            {
+                if (!inComp[cx, cy])
+                    continue;
+                if (t < 0)
+                    t = cy;
+                b = cy;
+            }
+            return t == top && b == bottom;
+        }
+
+        void TileUvAt(MapEntry map, byte[] blk, int tx, int ty, float aw, float ah,
+            out float u0, out float v0, out float u1, out float v1)
+        {
+            int b = blk[(ty / 4) * map.w + tx / 4];
+            BlockTileUv(b, (ty % 4) * 4 + (tx % 4), aw, ah, out u0, out v0, out u1, out v1);
+        }
+
+        void BuildingColumn(MapEntry map, byte[] blk, byte[] bst, Vector2 o, float aw, float ah,
+            int tx, int top, int bottom, bool westOpen, bool eastOpen,
+            List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris)
+        {
+            float T = TileSize;
+            int rows = bottom - top + 1;
+            int k = rows >= 4 ? WallRows : 1;
+            int wallTop = bottom - k + 1;
+            float wallH = k * T;
+            float zF = o.y + (bottom + 1) * T; // front edge (toward her)
+            float zB = o.y + top * T;          // back edge
+            float rise = (zF - zB) * RoofRiseFrac;
+            float x0 = -(o.x + tx * T) - T;    // mirrored like the floor
+            float x1 = x0 + T;
+            float u0, v0, u1, v1;
+
+            // Front wall: the bottom rows standing upright, top row on top.
+            for (int i = 0; i < k; i++)
+            {
+                int r = wallTop + i;
+                float yt = wallH - i * T, yb = yt - T;
+                TileUvAt(map, blk, tx, r, aw, ah, out u0, out v0, out u1, out v1);
+                BQuad(verts, uvs, colors, tris, ShadeTop,
+                    new Vector3(x0, yb, zF), new Vector3(x1, yb, zF), new Vector3(x1, yt, zF), new Vector3(x0, yt, zF),
+                    new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1));
+            }
+
+            // Roof: the remaining rows, sloping up from the wall top to the back.
+            int L = wallTop - top;
+            if (L > 0)
+            {
+                for (int j = 0; j < L; j++)
+                {
+                    int r = top + j;
+                    float fa = (float)j / L, fb = (float)(j + 1) / L; // 0 = back
+                    float za = zB + fa * (zF - zB), zb = zB + fb * (zF - zB);
+                    float ya = wallH + rise * (1f - fa), yb = wallH + rise * (1f - fb);
+                    TileUvAt(map, blk, tx, r, aw, ah, out u0, out v0, out u1, out v1);
+                    BQuad(verts, uvs, colors, tris, ShadeTop,
+                        new Vector3(x0, ya, za), new Vector3(x1, ya, za), new Vector3(x1, yb, zb), new Vector3(x0, yb, zb),
+                        new Vector2(u0, v1), new Vector2(u1, v1), new Vector2(u1, v0), new Vector2(u0, v0));
+                }
+            }
+            else
+            {
+                rise = 0f;
+                TileUvAt(map, blk, tx, wallTop, aw, ah, out u0, out v0, out u1, out v1);
+                BQuad(verts, uvs, colors, tris, ShadeTop,
+                    new Vector3(x0, wallH, zB), new Vector3(x1, wallH, zB), new Vector3(x1, wallH, zF), new Vector3(x0, wallH, zF),
+                    new Vector2(u0, v1), new Vector2(u1, v1), new Vector2(u1, v0), new Vector2(u0, v0));
+            }
+
+            // Side and back walls: flat wall colour (one texel of the upper wall tile).
+            TileUvAt(map, blk, tx, wallTop, aw, ah, out u0, out v0, out u1, out v1);
+            float uc = (u0 + u1) * 0.5f, vc = v0 + (v1 - v0) * 0.3f;
+            Vector2 flat = new Vector2(uc, vc);
+            float yBack = wallH + rise;
+            if (westOpen)
+                BQuad(verts, uvs, colors, tris, ShadeSide,
+                    new Vector3(x1, 0f, zF), new Vector3(x1, 0f, zB), new Vector3(x1, yBack, zB), new Vector3(x1, wallH, zF),
+                    flat, flat, flat, flat);
+            if (eastOpen)
+                BQuad(verts, uvs, colors, tris, ShadeSide,
+                    new Vector3(x0, 0f, zF), new Vector3(x0, 0f, zB), new Vector3(x0, yBack, zB), new Vector3(x0, wallH, zF),
+                    flat, flat, flat, flat);
+            BQuad(verts, uvs, colors, tris, ShadeNorth,
+                new Vector3(x0, 0f, zB), new Vector3(x1, 0f, zB), new Vector3(x1, yBack, zB), new Vector3(x0, yBack, zB),
+                flat, flat, flat, flat);
+        }
+
+        /// <summary>Double-sided quad (the map shader culls back faces).</summary>
+        static void BQuad(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris,
+            Color32 shade, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+            Vector2 ua, Vector2 ub, Vector2 uc, Vector2 ud)
+        {
+            int i = verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+            uvs.Add(ua); uvs.Add(ub); uvs.Add(uc); uvs.Add(ud);
+            colors.Add(shade); colors.Add(shade); colors.Add(shade); colors.Add(shade);
+            tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
+            tris.Add(i); tris.Add(i + 2); tris.Add(i + 1);
+            tris.Add(i); tris.Add(i + 3); tris.Add(i + 2);
         }
 
         static int SolidHeightPx(bool[,] solidCell, int w, int h, int cx, int cy)
