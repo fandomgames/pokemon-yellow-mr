@@ -2146,10 +2146,12 @@ namespace PokemonYellowMR.Map
             _stadium = new GameObject("Stadium");
             _stadium.transform.SetParent(_root.transform, false);
             float R = _stadiumR;
-            // Tiered stands, outermost first (Game Boy-ish palette).
-            Disc("StandsOuter", R * 1.32f, g, g + h * 1.6f, new Color(0.20f, 0.22f, 0.30f));
-            Disc("StandsSeats", R * 1.22f, g, g + h * 1.3f, new Color(0.70f, 0.18f, 0.20f));
-            Disc("StandsInner", R * 1.10f, g, g + h * 1.05f, new Color(0.88f, 0.86f, 0.78f));
+            // Tiered stands: hollow rings rising outward around the field.
+            // (Solid cylinders here capped the whole stadium: the tallest,
+            // outermost one hid the field like a lid.)
+            Ring("StandsInner", R * 1.00f, R * 1.10f, g, g + h * 1.35f, new Color(0.88f, 0.86f, 0.78f));
+            Ring("StandsSeats", R * 1.10f, R * 1.22f, g, g + h * 1.8f, new Color(0.70f, 0.18f, 0.20f));
+            Ring("StandsOuter", R * 1.22f, R * 1.32f, g, g + h * 2.3f, new Color(0.20f, 0.22f, 0.30f));
             // Field.
             Disc("Field", R, g, _stadiumTop, new Color(0.42f, 0.72f, 0.34f));
             // Centre line (left-right, between the two sides) and circle.
@@ -2180,6 +2182,52 @@ namespace PokemonYellowMR.Map
             d.transform.localScale = new Vector3(radius * 2f, hh, radius * 2f); // cylinder is 2 tall
             d.GetComponent<MeshRenderer>().material = Flat(c);
             return d;
+        }
+
+        /// <summary>Hollow ring (annulus) from y0 to y1: top, outer and inner walls.</summary>
+        GameObject Ring(string name, float rIn, float rOut, float y0, float y1, Color c)
+        {
+            const int N = 64;
+            var v = new List<Vector3>();
+            var t = new List<int>();
+            for (int i = 0; i < N; i++)
+            {
+                float a0 = i * Mathf.PI * 2f / N;
+                float a1 = (i + 1) * Mathf.PI * 2f / N;
+                Vector3 d0 = new Vector3(Mathf.Cos(a0), 0f, Mathf.Sin(a0));
+                Vector3 d1 = new Vector3(Mathf.Cos(a1), 0f, Mathf.Sin(a1));
+                // top
+                RingQuad(v, t, d0 * rIn + Vector3.up * y1, d1 * rIn + Vector3.up * y1,
+                    d1 * rOut + Vector3.up * y1, d0 * rOut + Vector3.up * y1);
+                // outer wall (faces out)
+                RingQuad(v, t, d0 * rOut + Vector3.up * y1, d1 * rOut + Vector3.up * y1,
+                    d1 * rOut + Vector3.up * y0, d0 * rOut + Vector3.up * y0);
+                // inner wall (faces the field)
+                RingQuad(v, t, d1 * rIn + Vector3.up * y1, d0 * rIn + Vector3.up * y1,
+                    d0 * rIn + Vector3.up * y0, d1 * rIn + Vector3.up * y0);
+            }
+            var mesh = new Mesh();
+            mesh.name = name;
+            mesh.SetVertices(v);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            var go = new GameObject(name);
+            go.transform.SetParent(_stadium.transform, false);
+            go.AddComponent<MeshFilter>().mesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            var m = Flat(c);
+            mr.material = m;
+            return go;
+        }
+
+        static void RingQuad(List<Vector3> v, List<int> t, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            int i = v.Count;
+            v.Add(a); v.Add(b); v.Add(c); v.Add(d);
+            // double-sided: winding order doesn't matter from any angle
+            t.Add(i); t.Add(i + 1); t.Add(i + 2); t.Add(i); t.Add(i + 2); t.Add(i + 3);
+            t.Add(i); t.Add(i + 2); t.Add(i + 1); t.Add(i); t.Add(i + 3); t.Add(i + 2);
         }
 
         static Material Flat(Color c)
@@ -2591,9 +2639,21 @@ namespace PokemonYellowMR.Map
                 off = off.normalized * 0.30f;
             // In a stadium battle the fighters are bigger: lift and scale the
             // bubble with them (BattleUiScale is 1 for the old map battle).
-            float ui = s.battle.active && _stadium != null ? BattleUiScale : 1f;
+            bool stadium = s.battle.active && _stadium != null;
+            float ui = stadium ? BattleUiScale : 1f;
             _textPanel.transform.localScale = Vector3.one * ui;
-            _textPanel.transform.localPosition = anchor + off * ui + new Vector3(0f, 0.38f * ui, 0f);
+            if (stadium)
+            {
+                // Straight above the Pokemon that is acting, clear of its HP
+                // bar. (Offsetting away from Red's hidden map spot pushed the
+                // bubble off the stadium's edge.)
+                float monH = _battlePx * 56f;
+                _textPanel.transform.localPosition = anchor + new Vector3(0f, monH + 0.30f * ui, 0f);
+            }
+            else
+            {
+                _textPanel.transform.localPosition = anchor + off * ui + new Vector3(0f, 0.38f * ui, 0f);
+            }
             _textPanel.SetActive(true);
             Camera head = Camera.main;
             if (head != null)
