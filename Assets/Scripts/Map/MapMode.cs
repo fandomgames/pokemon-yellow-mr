@@ -2044,10 +2044,10 @@ namespace PokemonYellowMR.Map
         void HandleBattleStart(bool wild)
         {
             _battleOn = true;
-            Vector3 es;
-            Vector3 ps;
-            if (FindArena(out es, out ps))
-                SetArenaClip(true);
+            // Arena: the map gives way to a stadium (terrain hides, stadium
+            // grows in its place). Fighters stand on the stadium.
+            BuildStadium();
+            SetMapTerrainVisible(false);
             _winnerSide = -1;
             _endT = 0f;
             var b = _bridge != null ? _bridge.Current.battle : new MapBridge.BattleState();
@@ -2083,8 +2083,8 @@ namespace PokemonYellowMR.Map
                 TeardownBattle();
             if (_winnerSide >= 0)
                 _endT = 2.0f;
-            if (_red != null)
-                _red.SetActive(true);
+            // Red returns with the map, in TeardownBattle (after the winner's
+            // linger), not over the stadium.
             Debug.Log("[MapMode] battle stage down");
         }
 
@@ -2109,9 +2109,126 @@ namespace PokemonYellowMR.Map
             }
         }
 
+        // ---------- arena (stadium) ----------
+
+        GameObject _stadium;
+        float _stadiumR;          // field radius, root-local
+        float _stadiumTop;        // field surface Y, root-local
+        float _stadiumGrowT = 1f; // 0..1 grow-in progress
+        float _battlePx = BattlePixelLocal; // fighter m/px, root-local
+
+        // The stadium belongs to the floor map: sized from the map's own
+        // footprint and parented under its scale root, so it grows and
+        // shrinks with the map (two-hand resize included).
+        const float StadiumFill = 0.9f;        // field diameter / map's shorter side
+        const float StadiumHeightFrac = 0.06f; // raised base / field diameter
+        const float MonHeightFrac = 0.375f;    // 56px front sprite / field diameter
+        const float StadiumGrowSeconds = 0.35f;
+
+        /// <summary>HP bar / lunge scale relative to the old map-battle size.</summary>
+        float BattleUiScale => _battlePx / BattlePixelLocal;
+
+        float RootScale => _root != null ? Mathf.Max(1e-3f, _root.transform.localScale.x) : 1f;
+
+        void BuildStadium()
+        {
+            if (_stadium != null)
+                Destroy(_stadium);
+            float s = RootScale;
+            float shortSide = _map != null ? Mathf.Min(_map.w, _map.h) * BaseBlock : 1f;
+            float dia = shortSide * StadiumFill; // root-local
+            _stadiumR = dia * 0.5f;
+            float h = dia * StadiumHeightFrac;
+            float g = GroundTopY();
+            _stadiumTop = g + h;
+            _battlePx = dia * MonHeightFrac / 56f;
+
+            _stadium = new GameObject("Stadium");
+            _stadium.transform.SetParent(_root.transform, false);
+            float R = _stadiumR;
+            // Tiered stands, outermost first (Game Boy-ish palette).
+            Disc("StandsOuter", R * 1.32f, g, g + h * 1.6f, new Color(0.20f, 0.22f, 0.30f));
+            Disc("StandsSeats", R * 1.22f, g, g + h * 1.3f, new Color(0.70f, 0.18f, 0.20f));
+            Disc("StandsInner", R * 1.10f, g, g + h * 1.05f, new Color(0.88f, 0.86f, 0.78f));
+            // Field.
+            Disc("Field", R, g, _stadiumTop, new Color(0.42f, 0.72f, 0.34f));
+            // Centre line (left-right, between the two sides) and circle.
+            float lineY = _stadiumTop + dia * 0.002f;
+            var line = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            line.name = "CentreLine";
+            Destroy(line.GetComponent<Collider>());
+            line.transform.SetParent(_stadium.transform, false);
+            line.transform.localPosition = new Vector3(0f, lineY, 0f);
+            line.transform.localScale = new Vector3(R * 1.9f, dia * 0.002f, R * 0.03f);
+            line.GetComponent<MeshRenderer>().material = Flat(new Color(0.96f, 0.96f, 0.92f));
+            Disc("CircleRing", R * 0.20f, _stadiumTop, lineY + dia * 0.001f, new Color(0.96f, 0.96f, 0.92f));
+            Disc("CircleIn", R * 0.17f, _stadiumTop, lineY + dia * 0.002f, new Color(0.42f, 0.72f, 0.34f));
+
+            _stadiumGrowT = 0f;
+            _stadium.transform.localScale = new Vector3(0.01f, 1f, 0.01f);
+            Debug.Log($"[MapMode] stadium up: field {dia * s:0.00}m now (map-relative), mon 56px = {_battlePx * 56f * s:0.00}m");
+        }
+
+        GameObject Disc(string name, float radius, float y0, float y1, Color c)
+        {
+            var d = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            d.name = name;
+            Destroy(d.GetComponent<Collider>());
+            d.transform.SetParent(_stadium.transform, false);
+            float hh = Mathf.Max(1e-4f, (y1 - y0) * 0.5f);
+            d.transform.localPosition = new Vector3(0f, y0 + hh, 0f);
+            d.transform.localScale = new Vector3(radius * 2f, hh, radius * 2f); // cylinder is 2 tall
+            d.GetComponent<MeshRenderer>().material = Flat(c);
+            return d;
+        }
+
+        static Material Flat(Color c)
+        {
+            var m = new Material(Shader.Find("Unlit/Color"));
+            m.color = c;
+            return m;
+        }
+
+        /// <summary>Hers near-left, the foe far-right (local -x = her right, +z = toward her).</summary>
+        void StadiumSpots(out Vector3 player, out Vector3 enemy)
+        {
+            float R = _stadiumR;
+            player = new Vector3(R * 0.42f, _stadiumTop, R * 0.30f);
+            enemy = new Vector3(-R * 0.42f, _stadiumTop, -R * 0.30f);
+        }
+
+        void UpdateStadiumGrow()
+        {
+            if (_stadium == null || _stadiumGrowT >= 1f)
+                return;
+            _stadiumGrowT = Mathf.Min(1f, _stadiumGrowT + Time.unscaledDeltaTime / StadiumGrowSeconds);
+            float e = 1f - (1f - _stadiumGrowT) * (1f - _stadiumGrowT); // ease out
+            float k = Mathf.Max(0.01f, e);
+            _stadium.transform.localScale = new Vector3(k, 1f, k);
+        }
+
+        /// <summary>Map terrain (ground, walls, trees, grass, shadows, border) off during a battle.</summary>
+        void SetMapTerrainVisible(bool on)
+        {
+            foreach (MeshFilter f in new MeshFilter[] { _floorFilter, _solidFilter, _blobFilter, _grassFilter, _treeFilter })
+            {
+                if (f == null)
+                    continue;
+                var r = f.GetComponent<MeshRenderer>();
+                if (r != null)
+                    r.enabled = on;
+            }
+            if (_frame != null)
+                _frame.SetActive(on);
+        }
+
         void TeardownBattle()
         {
             SetArenaClip(false);
+            if (_stadium != null)
+                Destroy(_stadium);
+            _stadium = null;
+            SetMapTerrainVisible(true);
             _arenaX = -1;
             _battleOn = false;
             _endT = 0f;
@@ -2149,6 +2266,7 @@ namespace PokemonYellowMR.Map
 
         void UpdateBattle()
         {
+            UpdateStadiumGrow();
             if (!_battleOn)
             {
                 if (_endT > 0f)
@@ -2237,7 +2355,11 @@ namespace PokemonYellowMR.Map
             fig.transform.SetParent(_root.transform, false);
             Vector3 enemySpot;
             Vector3 playerSpot;
-            if (!FindArena(out enemySpot, out playerSpot))
+            if (_stadium != null)
+            {
+                StadiumSpots(out playerSpot, out enemySpot);
+            }
+            else if (!FindArena(out enemySpot, out playerSpot))
             {
                 // Side-on around Red: local -x is her right, +z toward her.
                 Vector3 anchor = _redTarget;
@@ -2253,7 +2375,7 @@ namespace PokemonYellowMR.Map
         {
             MonEntry mon = MapData.GetMon(species);
             MonPic pic = mon != null ? mon.back : null;
-            _standInHeight = pic != null && pic.h > 0 ? pic.h * BattlePixelLocal : 0.2f;
+            _standInHeight = pic != null && pic.h > 0 ? pic.h * _battlePx : 0.2f;
             return new GameObject("PlayerMon(Companion)");
         }
 
@@ -2266,7 +2388,7 @@ namespace PokemonYellowMR.Map
             if (pic == null || pic.w <= 0)
                 return null;
             byte[] shades = MapData.Decode(pic.px);
-            float voxM = BattlePixelLocal;
+            float voxM = _battlePx;
             Mesh mesh = MonVoxel.BuildMesh(shades,
                 PaperMask(shades, pic.w, pic.h, back), pic.w, pic.h,
                 MapData.CgbColors(mon.pal), voxM);
@@ -2300,6 +2422,7 @@ namespace PokemonYellowMR.Map
         {
             GameObject bar = new GameObject(side == 0 ? "PlayerHp" : "EnemyHp");
             bar.transform.SetParent(_root.transform, false);
+            bar.transform.localScale = Vector3.one * BattleUiScale;
             var bg = GameObject.CreatePrimitive(PrimitiveType.Quad);
             bg.name = "HpBg";
             bg.transform.SetParent(bar.transform, false);
@@ -2342,7 +2465,7 @@ namespace PokemonYellowMR.Map
             float pct = max > 0 ? Mathf.Clamp01((float)hp / max) : 0f;
             float figH = side == 0 && _playerIsStandIn ? _standInHeight : FigureBounds(fig).size.y;
             bar.transform.localPosition = fig.transform.localPosition +
-                                          new Vector3(0f, figH + 0.05f, 0f);
+                                          new Vector3(0f, figH + 0.05f * BattleUiScale, 0f);
             Camera head = Camera.main;
             if (head != null)
                 FaceToward(bar.transform, head.transform.position);
@@ -2398,7 +2521,7 @@ namespace PokemonYellowMR.Map
                 }
                 float phase = 1f - _lungeT[side] / 0.3f;
                 me.transform.localPosition = _lungeBase[side] +
-                    _lungeDir[side] * (0.12f * Mathf.Sin(phase * Mathf.PI));
+                    _lungeDir[side] * (0.12f * BattleUiScale * Mathf.Sin(phase * Mathf.PI));
             }
             for (int side = 0; side < 2; side++)
             {
@@ -2466,7 +2589,11 @@ namespace PokemonYellowMR.Map
                 off = new Vector3(0.3f, 0f, 0.3f);
             else
                 off = off.normalized * 0.30f;
-            _textPanel.transform.localPosition = anchor + off + new Vector3(0f, 0.38f, 0f);
+            // In a stadium battle the fighters are bigger: lift and scale the
+            // bubble with them (BattleUiScale is 1 for the old map battle).
+            float ui = s.battle.active && _stadium != null ? BattleUiScale : 1f;
+            _textPanel.transform.localScale = Vector3.one * ui;
+            _textPanel.transform.localPosition = anchor + off * ui + new Vector3(0f, 0.38f * ui, 0f);
             _textPanel.SetActive(true);
             Camera head = Camera.main;
             if (head != null)
