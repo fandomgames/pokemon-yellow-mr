@@ -134,7 +134,9 @@ namespace PokemonYellowMR.Map
         {
             pos = face = Vector3.zero;
             height = 0f;
-            if (!_battleOn || !_playerIsStandIn || _playerFig == null ||
+            // A winning Pikachu stays on the field for the 2s victory linger.
+            bool lingering = _endT > 0f && _winnerSide == 0;
+            if ((!_battleOn && !lingering) || !_playerIsStandIn || _playerFig == null ||
                 !_playerFig.activeInHierarchy)
                 return false;
             pos = _playerFig.transform.localPosition;
@@ -383,6 +385,44 @@ namespace PokemonYellowMR.Map
             var am = new Material(Shader.Find(depthTested ? "Unlit/Transparent" : "Custom/BillboardOnTop"));
             am.mainTexture = tex;
             art.GetComponent<MeshRenderer>().material = am;
+            var blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            blob.name = "Blob";
+            blob.transform.SetParent(root.transform, false);
+            blob.transform.localPosition = new Vector3(0f, 0.004f, 0f);
+            blob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            blob.transform.localScale = new Vector3(blobSize, blobSize, 1f);
+            Destroy(blob.GetComponent<Collider>());
+            var bm = new Material(Shader.Find("Custom/TintTransparent"));
+            bm.mainTexture = BlobTexture();
+            bm.color = new Color(0f, 0f, 0f, 0.38f);
+            blob.GetComponent<MeshRenderer>().material = bm;
+            return root;
+        }
+
+        /// <summary>
+        /// 3D character on the map (graphics overhaul): the sprite as a rounded
+        /// voxel figure (MonVoxel.BuildFromColors), feet at the root, front
+        /// (-Z) toward her once FaceToward yaws it. Same footprint as the old
+        /// billboard; depth-tested, so buildings and trees in front hide it.
+        /// </summary>
+        static GameObject BuildVoxelFigure(Texture2D tex, float wM, float blobSize, string name)
+        {
+            if (tex == null)
+                return BuildBillboard(tex, wM, wM, blobSize, name);
+            int w = tex.width, h = tex.height;
+            Color32[] raw = tex.GetPixels32(); // row 0 = bottom
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    px[y * w + x] = raw[(h - 1 - y) * w + x];
+            Mesh mesh = MonVoxel.BuildFromColors(px, w, h, wM / w, new Color32(245, 240, 225, 255));
+            if (mesh == null)
+                return BuildBillboard(tex, wM, wM, blobSize, name);
+            var root = new GameObject(name);
+            var art = new GameObject("Art");
+            art.transform.SetParent(root.transform, false);
+            art.AddComponent<MeshFilter>().mesh = mesh;
+            art.AddComponent<MeshRenderer>().material = new Material(Shader.Find("Custom/VoxelVC"));
             var blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
             blob.name = "Blob";
             blob.transform.SetParent(root.transform, false);
@@ -729,8 +769,8 @@ namespace PokemonYellowMR.Map
                 SpriteEntry se = MapData.GetSprite(objs.npcs[i].sprite);
                 if (se == null || se.w <= 0)
                     continue;
-                var fig = BuildBillboard(NpcTexture(objs.npcs[i].sprite),
-                    BaseBlock / 2f, BaseBlock / 2f, 0.13f, "Npc" + i);
+                var fig = BuildVoxelFigure(NpcTexture(objs.npcs[i].sprite),
+                    BaseBlock / 2f, 0.13f, "Npc" + i);
                 fig.transform.SetParent(_root.transform, false);
                 fig.SetActive(false);
                 _npcFigs[i] = fig;
@@ -3071,7 +3111,7 @@ namespace PokemonYellowMR.Map
             }
             if (_red.transform.childCount == 0 && MapData.EnsureLoaded())
             {
-                var art = BuildBillboard(RedTexture(), BaseBlock / 2f, BaseBlock / 2f, 0.13f, "RedArt");
+                var art = BuildVoxelFigure(RedTexture(), BaseBlock / 2f, 0.13f, "RedArt");
                 art.transform.SetParent(_red.transform, false);
                 art.transform.localPosition = Vector3.zero;
             }

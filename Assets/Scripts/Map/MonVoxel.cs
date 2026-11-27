@@ -81,6 +81,113 @@ namespace PokemonYellowMR.Map
             return mesh;
         }
 
+        /// <summary>
+        /// Voxel figure from straight colours (row 0 = top). Transparent
+        /// pixels enclosed by the outline are filled with <paramref name="fill"/>
+        /// (Game Boy white is transparent in sprites: faces/shirts would be
+        /// holes). Inflated like the battle mons; colours on the -Z face only,
+        /// every other face is the figure's body colour.
+        /// </summary>
+        public static Mesh BuildFromColors(Color32[] px, int w, int h, float s, Color32 fill)
+        {
+            if (px == null || px.Length < w * h)
+                return null;
+            var solid = new bool[w * h];
+            for (int i = 0; i < w * h; i++)
+                solid[i] = px[i].a > 0;
+            // Enclosed transparent pixels -> filled.
+            var outside = new bool[w * h];
+            var q = new Queue<int>();
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    if ((x == 0 || y == 0 || x == w - 1 || y == h - 1) && !solid[y * w + x])
+                    {
+                        outside[y * w + x] = true;
+                        q.Enqueue(y * w + x);
+                    }
+            while (q.Count > 0)
+            {
+                int i = q.Dequeue();
+                int x = i % w, y = i / w;
+                for (int k = 0; k < 4; k++)
+                {
+                    int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                    int ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+                        continue;
+                    int j = ny * w + nx;
+                    if (outside[j] || solid[j])
+                        continue;
+                    outside[j] = true;
+                    q.Enqueue(j);
+                }
+            }
+            var col = new Color32[w * h];
+            var counts = new Dictionary<int, int>();
+            for (int i = 0; i < w * h; i++)
+            {
+                if (solid[i])
+                    col[i] = new Color32(px[i].r, px[i].g, px[i].b, 255);
+                else if (!outside[i])
+                {
+                    col[i] = fill;
+                    solid[i] = true;
+                }
+                if (!solid[i])
+                    continue;
+                Color32 c = col[i];
+                if (c.r + c.g + c.b < 120)
+                    continue; // outline black isn't the body colour
+                int key = (c.r << 16) | (c.g << 8) | c.b;
+                counts[key] = counts.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
+            Color32 body = fill;
+            int best = -1;
+            foreach (var kv in counts)
+            {
+                if (kv.Value > best)
+                {
+                    best = kv.Value;
+                    body = new Color32((byte)(kv.Key >> 16), (byte)(kv.Key >> 8), (byte)kv.Key, 255);
+                }
+            }
+            int[,] depth = VoxelInflate.Depths((x, y) => solid[y * w + x], w, h);
+            var verts = new List<Vector3>();
+            var colors = new List<Color32>();
+            var tris = new List<int>();
+            float x0 = -w * s * 0.5f;
+            for (int y = 0; y < h; y++)
+            {
+                int x = 0;
+                while (x < w)
+                {
+                    if (!solid[y * w + x])
+                    {
+                        x++;
+                        continue;
+                    }
+                    Color32 c = col[y * w + x];
+                    int x1 = x + 1;
+                    while (x1 < w && solid[y * w + x1] && col[y * w + x1].Equals(c) && depth[x1, y] == depth[x, y])
+                        x1++;
+                    AddBox(verts, colors, tris, c, body, x0 + x * s, (h - 1 - y) * s,
+                        (x1 - x) * s, s, depth[x, y] * s);
+                    x = x1;
+                }
+            }
+            if (verts.Count == 0)
+                return null;
+            var mesh = new Mesh();
+            mesh.name = "FigureVoxel";
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(verts);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         static bool SolidAt(byte[] shades, bool[] paper, int w, int h, int x, int y)
         {
             if (x < 0 || y < 0 || x >= w || y >= h)
