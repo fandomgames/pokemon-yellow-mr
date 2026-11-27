@@ -120,6 +120,9 @@ namespace PokemonYellowMR.MR
             public Vector3 lastTarget;
             public int lastFrame = -10;
             public float targetSpeed;
+            // Loosened-pinch grace: time the pinch opened, -1 = none.
+            public float releaseAt = -1f;
+            public float startT;
         }
 
         // Far grab follow. Deadzone is angular, so it scales with grab
@@ -131,8 +134,14 @@ namespace PokemonYellowMR.MR
         const float FarDeadAngle = 0.0105f; // tan(0.6 deg)
         const float FarDeadMin = 0.005f;
         const float FarDeadMax = 0.02f;
-        const float FarRateStill = 4.5f;
-        const float FarRateMoving = 14f;
+        // Smash Bros 64 MR a629c8f tuning: quicker far settle (was 4.5/14),
+        // near dead zone + calm-still/snappy-moving rate, loosened-pinch grace.
+        const float FarRateStill = 6f;
+        const float FarRateMoving = 18f;
+        const float NearDead = 0.003f;        // m: above pinch-point jitter
+        const float NearRateStill = 7f;
+        const float NearRateMoving = 20f;
+        const float HoldReleaseGrace = 0.15f; // s a loosened pinch keeps the window
         const float FarMoveSpeedLo = 0.15f; // m/s: below this = holding still
         const float FarMoveSpeedHi = 0.8f;  // m/s: at/above this = full rate
 
@@ -989,6 +998,31 @@ namespace PokemonYellowMR.MR
 
         void HandleHand(PinchInput.HandState hand, Hold hold)
         {
+            // Loosened-pinch grace: moving the arm opens a pinch for a moment.
+            // The window waits; a re-pinch resumes the same drag.
+            if (hold.releaseAt >= 0f)
+            {
+                if (hand.DownThisFrame && !hand.OwnedByOther(this))
+                {
+                    hold.releaseAt = -1f;
+                    hand.Claim(this);
+                    ReAnchor(hand, hold);
+                    if (hold.active && !_stretching)
+                        Follow(hand, hold);
+                    return;
+                }
+                if (Time.unscaledTime - hold.releaseAt > HoldReleaseGrace)
+                {
+                    hold.active = false;
+                    hold.handle = false;
+                    hold.releaseAt = -1f;
+                    _vel = Vector3.zero;
+                }
+                else
+                {
+                    return; // window holds still while the pinch is open
+                }
+            }
             if (hand.DownThisFrame && !hand.OwnedByOther(this) && WindowsPinch(hand))
             {
                 if (OnDown(hand, hold))
@@ -1010,10 +1044,14 @@ namespace PokemonYellowMR.MR
         /// </summary>
         bool WindowsPinch(PinchInput.HandState hand)
         {
-            if (GrabHit(hand.PinchPoint, NearGrabR))
+            if (GrabHit(hand.PinchPoint, NearGrabR) ||
+                NearHit(_screenCollider, hand.PinchPoint, NearTapR) ||
+                NearHit(_handleCollider, hand.PinchPoint, NearTapR) ||
+                (_menuButton != null && NearHit(_menuButton.Collider, hand.PinchPoint, NearButtonR)) ||
+                (_mapButton != null && NearHit(_mapButton.Collider, hand.PinchPoint, NearButtonR)))
                 return true;
             Vector3 o, d;
-            if (!hand.GetRay(out o, out d))
+            if (!FarAllowed(hand) || !hand.GetRay(out o, out d))
                 return false;
             RaycastHit hit;
             if (!Physics.Raycast(o, d, out hit, FarRayM, 1 << InteractableLayer))
@@ -1165,6 +1203,13 @@ namespace PokemonYellowMR.MR
                     PulseStart();
                 return;
             }
+            if (hold.active && !_stretching && !hold.handle && !hand.TappedThisFrame &&
+                Time.unscaledTime - hold.startT > 0.25f)
+            {
+                // Keep the window briefly; a re-pinch resumes (see HandleHand).
+                hold.releaseAt = Time.unscaledTime;
+                return;
+            }
             if (hold.active)
             {
                 hold.active = false;
@@ -1173,6 +1218,33 @@ namespace PokemonYellowMR.MR
                     _stretching = false;
                 _vel = Vector3.zero;
             }
+        }
+
+        /// <summary>Resume after a loosened pinch: keep the window where it is.</summary>
+        void ReAnchor(PinchInput.HandState hand, Hold hold)
+        {
+            if (hold.far)
+            {
+                Vector3 o, d;
+                if (hand.GetRay(out o, out d))
+                    hold.offset = transform.position - (o + d * hold.dist);
+            }
+            else
+            {
+                hold.offset = transform.position - hand.PinchPoint;
+            }
+            hold.lastFrame = -10;
+        }
+
+        /// <summary>
+        /// Remote (ray) grabs and taps are controller-only. Hands have no
+        /// visible ray, so a pinch with the hand far from the window (in the
+        /// lap, mid-gesture) grabbed it and dragged it around unseen. Hands
+        /// work the window up close. (Port of Smash Bros 64 MR cbac234.)
+        /// </summary>
+        static bool FarAllowed(PinchInput.HandState hand)
+        {
+            return hand.IsController;
         }
 
         /// <summary>Corner handle: grab + drag radially to resize (Step 4).</summary>
@@ -1188,7 +1260,7 @@ namespace PokemonYellowMR.MR
             else
             {
                 Vector3 o, d;
-                if (!hand.GetRay(out o, out d))
+                if (!FarAllowed(hand) || !hand.GetRay(out o, out d))
                     return false;
                 // RaycastAll: the grab backing is hit first, the knob after.
                 RaycastHit[] hits = Physics.RaycastAll(o, d, FarRayM, 1 << InteractableLayer);
@@ -1233,7 +1305,7 @@ namespace PokemonYellowMR.MR
             if (NearHit(_screenCollider, hand.PinchPoint, NearTapR))
                 return true;
             Vector3 o, d;
-            if (!hand.GetRay(out o, out d))
+            if (!FarAllowed(hand) || !hand.GetRay(out o, out d))
                 return false;
             RaycastHit[] hits = Physics.RaycastAll(o, d, FarRayM, 1 << InteractableLayer);
             foreach (RaycastHit h in hits)
@@ -1268,6 +1340,7 @@ namespace PokemonYellowMR.MR
             {
                 hold.pendingTap = false;
                 hold.active = true;
+                hold.startT = Time.unscaledTime;
             }
         }
 
@@ -1276,6 +1349,7 @@ namespace PokemonYellowMR.MR
             if (GrabHit(hand.PinchPoint, NearGrabR))
             {
                 hold.active = true;
+                hold.startT = Time.unscaledTime;
                 hold.far = false;
                 hold.dist = 0f;
                 hold.offset = transform.position - hand.PinchPoint;
@@ -1288,7 +1362,7 @@ namespace PokemonYellowMR.MR
         bool TryFarGrab(PinchInput.HandState hand, Hold hold)
         {
             Vector3 o, d;
-            if (!hand.GetRay(out o, out d))
+            if (!FarAllowed(hand) || !hand.GetRay(out o, out d))
                 return false;
             RaycastHit hit;
             int mask = 1 << InteractableLayer;
@@ -1297,6 +1371,7 @@ namespace PokemonYellowMR.MR
             if (!IsGrabCollider(hit.collider))
                 return false;
             hold.active = true;
+            hold.startT = Time.unscaledTime;
             hold.far = true;
             hold.dist = hit.distance;
             hold.offset = transform.position - hit.point;
@@ -1331,19 +1406,38 @@ namespace PokemonYellowMR.MR
             }
             else
             {
-                // Near grab: unchanged (feels right in-headset).
-                float dead = 0.0015f;
-                if (dist > dead)
-                {
-                    float rate = 13f;
-                    float k = 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime);
-                    transform.position = Vector3.Lerp(prev, target, k);
-                }
+                FollowNear(hold, prev, target, dist);
             }
             float dt = Time.unscaledDeltaTime;
             if (dt > 0f)
                 _vel = Vector3.Lerp(_vel, (transform.position - prev) / dt, 0.35f);
             ClampToRoom();
+        }
+
+        /// <summary>
+        /// Near drag: a dead zone above fingertip jitter, and a rate that is
+        /// calm while the hand holds still but snappy while it moves.
+        /// (Port of Smash Bros 64 MR a629c8f; was a flat 13/s, 1.5mm.)
+        /// </summary>
+        void FollowNear(Hold hold, Vector3 prev, Vector3 target, float dist)
+        {
+            float dt = Time.unscaledDeltaTime;
+            if (hold.lastFrame != Time.frameCount - 1)
+                hold.targetSpeed = 0f;
+            else if (dt > 0f)
+            {
+                float inst = Vector3.Distance(target, hold.lastTarget) / dt;
+                hold.targetSpeed = Mathf.Lerp(hold.targetSpeed, inst, 1f - Mathf.Exp(-10f * dt));
+            }
+            hold.lastTarget = target;
+            hold.lastFrame = Time.frameCount;
+            float excess = dist - NearDead;
+            if (excess <= 0f)
+                return;
+            float moving = Mathf.InverseLerp(0.05f, 0.5f, hold.targetSpeed);
+            float k = 1f - Mathf.Exp(-Mathf.Lerp(NearRateStill, NearRateMoving, moving) * dt);
+            Vector3 goal = prev + (target - prev) * (excess / dist);
+            transform.position = Vector3.Lerp(prev, goal, k);
         }
 
         void FollowFar(Hold hold, Vector3 prev, Vector3 target, float dist)
@@ -1594,10 +1688,10 @@ namespace PokemonYellowMR.MR
 
         bool ButtonHovered(Button3D button)
         {
-            if (PinchInput.I.Left.GetRay(out var o1, out var d1) &&
+            if (FarAllowed(PinchInput.I.Left) && PinchInput.I.Left.GetRay(out var o1, out var d1) &&
                 RayHits(o1, d1, button.Collider))
                 return true;
-            return PinchInput.I.Right.GetRay(out var o2, out var d2) &&
+            return FarAllowed(PinchInput.I.Right) && PinchInput.I.Right.GetRay(out var o2, out var d2) &&
                    RayHits(o2, d2, button.Collider);
         }
 
@@ -1646,7 +1740,7 @@ namespace PokemonYellowMR.MR
         static bool RayHit(Collider c, PinchInput.HandState hand)
         {
             Vector3 o, d;
-            if (c == null || !hand.GetRay(out o, out d))
+            if (c == null || !FarAllowed(hand) || !hand.GetRay(out o, out d))
                 return false;
             return RayHits(o, d, c);
         }

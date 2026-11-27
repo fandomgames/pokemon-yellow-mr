@@ -22,6 +22,37 @@ namespace PokemonYellowMR.Inputs
 
         readonly List<XRHandSubsystem> _subs = new List<XRHandSubsystem>();
 
+        static Transform _trackingSpace;
+
+        /// <summary>
+        /// XRHandSubsystem joint poses are in tracking space, not world. The
+        /// rig's TrackingSpace can move (recenter, floor-level origin), so raw
+        /// poses drift off the real hand. Every joint pose goes through here.
+        /// (Port of Smash Bros 64 MR 7dcb22e.)
+        /// </summary>
+        public static Pose ToWorld(Pose p)
+        {
+            if (_trackingSpace == null)
+            {
+                var rig = FindObjectOfType<OVRCameraRig>();
+                if (rig != null)
+                    _trackingSpace = rig.trackingSpace;
+            }
+            if (_trackingSpace == null)
+                return p;
+            return new Pose(_trackingSpace.TransformPoint(p.position),
+                _trackingSpace.rotation * p.rotation);
+        }
+
+        /// <summary>TryGetPose, converted to world space.</summary>
+        public static bool JointWorld(XRHandJoint joint, out Pose pose)
+        {
+            if (!joint.TryGetPose(out pose))
+                return false;
+            pose = ToWorld(pose);
+            return true;
+        }
+
         void Awake()
         {
             if (I != null && I != this)
@@ -71,6 +102,8 @@ namespace PokemonYellowMR.Inputs
             /// </summary>
             public Vector3 PokePoint;
             public bool HasPokePoint;
+            /// <summary>This side is a controller (not a tracked hand) right now.</summary>
+            public bool IsController;
             /// <summary>
             /// Who took this pinch (window, map, ...). Cleared on each new
             /// pinch. One pinch moves ONE thing: the window and the map used
@@ -103,7 +136,12 @@ namespace PokemonYellowMR.Inputs
             float _downTime;
             Vector3 _downPoint;
 
-            const float DownThreshold = 0.6f;
+            // Pinch must hold above 0.75 for 0.12s before it counts: brushing
+            // thumb and index together (typing, gesturing) grabbed the window.
+            // (Port of Smash Bros 64 MR 7dcb22e; was 0.6, instant.)
+            const float DownThreshold = 0.75f;
+            const float PinchDwell = 0.12f;
+            float _aboveSince = -1f;
             // Wider hysteresis (was 0.4): a pinch hovering near the threshold
             // no longer drops and re-grabs (the window jumped to a new offset).
             const float UpThreshold = 0.3f;
@@ -239,6 +277,18 @@ namespace PokemonYellowMR.Inputs
 
                 if (!IsPinching && strength >= DownThreshold)
                 {
+                    if (_aboveSince < 0f)
+                        _aboveSince = Time.unscaledTime;
+                }
+                else
+                {
+                    _aboveSince = -1f;
+                }
+
+                if (!IsPinching && _aboveSince >= 0f &&
+                    Time.unscaledTime - _aboveSince >= PinchDwell)
+                {
+                    _aboveSince = -1f;
                     IsPinching = true;
                     DownThisFrame = true;
                     Owner = null;
@@ -270,8 +320,9 @@ namespace PokemonYellowMR.Inputs
                     XRHandJoint index = hand.GetJoint(XRHandJointID.IndexTip);
                     XRHandJoint thumb = hand.GetJoint(XRHandJointID.ThumbTip);
                     Pose ip, tp;
-                    if (!index.TryGetPose(out ip) || !thumb.TryGetPose(out tp))
+                    if (!JointWorld(index, out ip) || !JointWorld(thumb, out tp))
                         return false;
+                    IsController = false;
 
                     float dist = Vector3.Distance(ip.position, tp.position);
                     strength = Mathf.Clamp01(1f - (dist - 0.02f) / 0.06f);
@@ -287,9 +338,9 @@ namespace PokemonYellowMR.Inputs
                     // The knuckle barely moves during a pinch.
                     Pose kp;
                     Vector3 knuckle;
-                    if (hand.GetJoint(XRHandJointID.IndexProximal).TryGetPose(out kp))
+                    if (JointWorld(hand.GetJoint(XRHandJointID.IndexProximal), out kp))
                         knuckle = kp.position;
-                    else if (hand.GetJoint(XRHandJointID.Palm).TryGetPose(out kp))
+                    else if (JointWorld(hand.GetJoint(XRHandJointID.Palm), out kp))
                         knuckle = kp.position;
                     else
                         knuckle = PinchPoint;
@@ -323,13 +374,23 @@ namespace PokemonYellowMR.Inputs
                     else
                         return false;
 
+                    IsController = true;
                     Vector3 pos;
                     Quaternion rot;
                     if (dev.TryGetFeatureValue(CommonUsages.devicePosition, out pos) &&
                         dev.TryGetFeatureValue(CommonUsages.deviceRotation, out rot))
                     {
                         SetPinch(pos);
-                        SetRay(pos, rot * Vector3.forward);
+                        // Laser from the aim (pointer) pose, where the Quest
+                        // pointer points -- the grip pose aims low and to one
+                        // side. Falls back to grip. (Port of Smash 1cfc053.)
+                        Vector3 ap;
+                        Quaternion ar;
+                        if (dev.TryGetFeatureValue(PointerPos, out ap) &&
+                            dev.TryGetFeatureValue(PointerRot, out ar))
+                            SetRay(ap, ar * Vector3.forward);
+                        else
+                            SetRay(pos, rot * Vector3.forward);
                         HasPose = true;
                         PokePoint = pos + rot * new Vector3(0f, -0.01f, 0.05f);
                         HasPokePoint = true;
@@ -362,6 +423,11 @@ namespace PokemonYellowMR.Inputs
                 Vector3 r = Vector3.Cross(Vector3.up, f);
                 return h.position + Vector3.down * 0.15f + r * (left ? -0.17f : 0.17f) - f * 0.05f;
             }
+
+            static readonly InputFeatureUsage<Vector3> PointerPos =
+                new InputFeatureUsage<Vector3>("PointerPosition");
+            static readonly InputFeatureUsage<Quaternion> PointerRot =
+                new InputFeatureUsage<Quaternion>("PointerRotation");
 
             static Vector3 HeadForward()
             {

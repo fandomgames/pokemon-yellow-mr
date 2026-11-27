@@ -570,8 +570,10 @@ namespace PokemonYellowMR.MR
                 XRHandJoint middle = hand.GetJoint(XRHandJointID.MiddleTip);
                 XRHandJoint palm = hand.GetJoint(XRHandJointID.Palm);
                 Pose wp, ip, mp, pp;
-                if (!wrist.TryGetPose(out wp) || !index.TryGetPose(out ip) ||
-                    !middle.TryGetPose(out mp) || !palm.TryGetPose(out pp))
+                if (!PokemonYellowMR.Inputs.PinchInput.JointWorld(wrist, out wp) ||
+                    !PokemonYellowMR.Inputs.PinchInput.JointWorld(index, out ip) ||
+                    !PokemonYellowMR.Inputs.PinchInput.JointWorld(middle, out mp) ||
+                    !PokemonYellowMR.Inputs.PinchInput.JointWorld(palm, out pp))
                 {
                     _palmT = 0f;
                     return;

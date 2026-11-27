@@ -205,8 +205,8 @@ namespace PokemonYellowMR.MR
                         for (int i = 0; i < Bones.Length; i++)
                         {
                             Pose pa, pb;
-                            if (hand.GetJoint(Bones[i].A).TryGetPose(out pa) &&
-                                hand.GetJoint(Bones[i].B).TryGetPose(out pb))
+                            if (PokemonYellowMR.Inputs.PinchInput.JointWorld(hand.GetJoint(Bones[i].A), out pa) &&
+                                PokemonYellowMR.Inputs.PinchInput.JointWorld(hand.GetJoint(Bones[i].B), out pb))
                             {
                                 PlaceSegment(s.Segs[i], pa.position, pb.position, Bones[i].Radius);
                                 s.Segs[i].SetActive(true);
@@ -217,7 +217,7 @@ namespace PokemonYellowMR.MR
                             }
                         }
                         Pose pp;
-                        if (hand.GetJoint(XRHandJointID.Palm).TryGetPose(out pp))
+                        if (PokemonYellowMR.Inputs.PinchInput.JointWorld(hand.GetJoint(XRHandJointID.Palm), out pp))
                         {
                             s.Palm.transform.position = pp.position;
                             s.Palm.transform.rotation = pp.rotation;
