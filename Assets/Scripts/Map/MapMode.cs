@@ -628,7 +628,17 @@ namespace PokemonYellowMR.Map
                 TilesetEntry live = MapData.GetTileset(liveTs);
                 if (live != null && live.id != ts.id)
                 {
-                    if (TilesetFitsMap(map, live))
+                    // Only trust the live set when it is the same KIND as the
+                    // header's (indoor<->indoor, e.g. REDS_HOUSE_1/2). Walking
+                    // through a door, the map id changes a moment before the
+                    // tileset does: Red's house was built with the OVERWORLD
+                    // tiles (a raised blue tree/wall slab over the whole room).
+                    bool sameKind = live.water == ts.water && (live.grass >= 0) == (ts.grass >= 0);
+                    if (!sameKind)
+                    {
+                        Debug.LogWarning($"[MapMode] map ${mapId:X2} live tileset {live.name} is not a {ts.name}-kind set (stale during a door transition?); keeping {ts.name}");
+                    }
+                    else if (TilesetFitsMap(map, live))
                     {
                         Debug.Log($"[MapMode] map ${mapId:X2} live tileset {live.name}, baked {ts.name}");
                         ts = live;
