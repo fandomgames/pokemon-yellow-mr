@@ -104,7 +104,14 @@ namespace PokemonYellowMR.Inputs
             Vector3 _downPoint;
 
             const float DownThreshold = 0.6f;
-            const float UpThreshold = 0.4f;
+            // Wider hysteresis (was 0.4): a pinch hovering near the threshold
+            // no longer drops and re-grabs (the window jumped to a new offset).
+            const float UpThreshold = 0.3f;
+            // Hand tracking can drop a frame or two (fingers overlapping):
+            // while pinching, hold the last state this long instead of
+            // treating the gap as a release.
+            const float TrackingGraceSeconds = 0.25f;
+            float _lastSeenTime;
             public const float TapMaxTime = 0.35f;
             public const float TapMaxMove = 0.04f;
 
@@ -207,6 +214,17 @@ namespace PokemonYellowMR.Inputs
                     havePinch = true;
                 }
 
+                if (havePinch)
+                {
+                    _lastSeenTime = Time.unscaledTime;
+                }
+                else if (IsPinching && Time.unscaledTime - _lastSeenTime < TrackingGraceSeconds)
+                {
+                    // Brief tracking gap mid-pinch: keep the pinch, pose and
+                    // ray exactly as they were. Not a release.
+                    return;
+                }
+
                 if (!havePinch)
                 {
                     strength = 0f;
@@ -262,19 +280,23 @@ namespace PokemonYellowMR.Inputs
                     PokePoint = ip.position;
                     HasPokePoint = true;
 
-                    // Pointing ray: palm -> index tip.
-                    XRHandJoint palm = hand.GetJoint(XRHandJointID.Palm);
-                    Pose pp;
-                    if (palm.TryGetPose(out pp))
-                    {
-                        SetRay(ip.position, ip.position - pp.position);
-                        _rayValid = true;
-                    }
+                    // Pointing ray: estimated shoulder -> index knuckle, the
+                    // way the Quest system pointer aims. Was palm -> index
+                    // TIP, and the tip is what moves when you pinch: the ray
+                    // swung with every squeeze, centimeters at window range.
+                    // The knuckle barely moves during a pinch.
+                    Pose kp;
+                    Vector3 knuckle;
+                    if (hand.GetJoint(XRHandJointID.IndexProximal).TryGetPose(out kp))
+                        knuckle = kp.position;
+                    else if (hand.GetJoint(XRHandJointID.Palm).TryGetPose(out kp))
+                        knuckle = kp.position;
                     else
-                    {
-                        SetRay(PinchPoint, HeadForward());
-                        _rayValid = true;
-                    }
+                        knuckle = PinchPoint;
+                    Vector3 shoulder = ShoulderEstimate(IsLeft);
+                    Vector3 dir = knuckle - shoulder;
+                    SetRay(knuckle, dir.sqrMagnitude > 1e-6f ? dir : HeadForward());
+                    _rayValid = true;
                     return true;
                 }
                 catch
@@ -325,6 +347,20 @@ namespace PokemonYellowMR.Inputs
                 {
                     return false;
                 }
+            }
+
+            /// <summary>Shoulder from the head pose: down 15cm, out 17cm, back 5cm (yaw only).</summary>
+            static Vector3 ShoulderEstimate(bool left)
+            {
+                Camera cam = Camera.main;
+                if (cam == null)
+                    return Vector3.zero;
+                Transform h = cam.transform;
+                Vector3 f = h.forward;
+                f.y = 0f;
+                f = f.sqrMagnitude > 1e-4f ? f.normalized : Vector3.forward;
+                Vector3 r = Vector3.Cross(Vector3.up, f);
+                return h.position + Vector3.down * 0.15f + r * (left ? -0.17f : 0.17f) - f * 0.05f;
             }
 
             static Vector3 HeadForward()
