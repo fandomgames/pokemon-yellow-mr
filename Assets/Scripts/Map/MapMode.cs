@@ -494,6 +494,12 @@ namespace PokemonYellowMR.Map
             {
                 Debug.Log("[MapMode] on, waiting for readable bridge.");
             }
+            // Opened mid-battle: the battle-start event came (and the build
+            // cleared any battle state) before the map was up -- put the
+            // stadium up now.
+            if (_bridge != null && _bridge.Current.readable && _bridge.Current.battle.active &&
+                _map != null && (!_battleOn || _stadium == null))
+                HandleBattleStart(false);
             Debug.Log("[MapMode] map mode " + (on ? "ON" : "OFF"));
         }
 

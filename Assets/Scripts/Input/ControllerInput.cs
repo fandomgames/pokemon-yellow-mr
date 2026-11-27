@@ -27,6 +27,12 @@ namespace PokemonYellowMR.Inputs
         bool _rawAPrev;
         bool _swallowTrig;
         bool _swallowA;
+        // Game input is held back until the window is open and not being
+        // held, then until every controller input has been let go once.
+        // The cartridge-opening gesture (hold trigger + stick up) reached
+        // the game as A + Up during the Game Boy Color boot logo -- the
+        // GBC's palette picker -- and turned the game red.
+        bool _needRelease = true;
 
         public void Initialize(EmulatorRunner runner, CartridgeWindow window)
         {
@@ -83,6 +89,26 @@ namespace PokemonYellowMR.Inputs
                 bool sb;
                 if (dev.TryGetFeatureValue(CommonUsages.secondaryButton, out sb))
                     bBtn = sb;
+            }
+
+            bool anyHeld = trig || aBtn || click || grip || bBtn || stick.magnitude > StickDeadzone;
+            bool gameReady = _window == null || (_window.IsWindow && !_window.IsHeldByRight);
+            if (!gameReady)
+                _needRelease = true;
+            else if (_needRelease && !anyHeld)
+                _needRelease = false;
+            if (_needRelease)
+            {
+                // Still let a held cartridge/window use the stick to open/scale/turn.
+                if (_window != null && _window.IsHeldByRight)
+                {
+                    _window.AdjustScale(stick.y * Time.unscaledDeltaTime);
+                    _window.RotateYaw(-stick.x * CartridgeWindow.StickTurnRate * Time.unscaledDeltaTime);
+                }
+                _rawTrigPrev = trig;
+                _rawAPrev = aBtn;
+                ReleaseAll();
+                return;
             }
 
             // A trigger/A press that starts on a window button (MENU/MAP)
