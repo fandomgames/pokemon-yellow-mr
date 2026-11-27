@@ -23,20 +23,14 @@ namespace PokemonYellowMR.Map
         {
             if (shades == null || shades.Length < w * h || pal4 == null || pal4.Length < 4)
                 return null;
-            int[,] depth = new int[w, h];
+            // Rounded voxel mons: inflate the silhouette (VoxelInflate).
+            int[,] depth = VoxelInflate.Depths(
+                (x, y) => SolidAt(shades, paper, w, h, x, y), w, h);
             int count = 0;
             for (int y = 0; y < h; y++)
-            {
                 for (int x = 0; x < w; x++)
-                {
-                    bool solid = (shades[y * w + x] & 3) != 0 ||
-                        (paper != null && paper[y * w + x]);
-                    if (!solid)
-                        continue;
-                    depth[x, y] = IsInterior(shades, paper, w, h, x, y) ? DepthFull : DepthEdge;
-                    count++;
-                }
-            }
+                    if (depth[x, y] > 0)
+                        count++;
             if (count == 0)
                 return null;
             var verts = new List<Vector3>();
@@ -78,6 +72,7 @@ namespace PokemonYellowMR.Map
             }
             var mesh = new Mesh();
             mesh.name = "MonVoxel";
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; // inflated: many boxes
             mesh.SetVertices(verts);
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);

@@ -86,16 +86,9 @@ namespace PokemonYellowMR.Companion
             // body is filled with authored yellow; tiny pockets = eye white.
             char[,] px = Classify(rows, w, h);
 
-            int[,] depth = new int[w, h];
-            for (int y = 0; y < h; y++)
-            {
-                for (int x = 0; x < w; x++)
-                {
-                    if (px[x, y] == '.')
-                        continue;
-                    depth[x, y] = IsInterior(px, w, h, x, y) ? DepthFull : DepthEdge;
-                }
-            }
+            // Rounded voxel mons: inflate the filled silhouette (VoxelInflate).
+            int[,] depth = PokemonYellowMR.Map.VoxelInflate.Depths(
+                (x, y) => px[x, y] != '.', w, h);
 
             var verts = new List<Vector3>();
             var colors = new List<Color32>();
@@ -129,6 +122,7 @@ namespace PokemonYellowMR.Companion
 
             var mesh = new Mesh();
             mesh.name = "PikachuVoxel";
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; // inflated: many boxes
             mesh.SetVertices(verts);
             mesh.SetColors(colors);
             mesh.SetTriangles(tris, 0);
