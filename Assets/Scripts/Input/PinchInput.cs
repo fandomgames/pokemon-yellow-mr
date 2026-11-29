@@ -23,6 +23,27 @@ namespace PokemonYellowMR.Inputs
         readonly List<XRHandSubsystem> _subs = new List<XRHandSubsystem>();
 
         static Transform _trackingSpace;
+        static float s_scrollLogT;
+
+        /// <summary>Aura puck trackpad swipe (OpenXR mouse scroll), zero if none.</summary>
+        public static Vector2 PuckScroll()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var puck = UnityEngine.InputSystem.InputSystem.GetDevice<
+                UnityEngine.XR.OpenXR.Features.Interactions.AndroidMouseInteractionProfile.AndroidMouseInteraction>();
+            if (puck == null || !puck.added)
+                return Vector2.zero;
+            Vector2 v = puck.scroll.ReadValue();
+            if (v.sqrMagnitude > 0f && Time.unscaledTime - s_scrollLogT > 0.5f)
+            {
+                s_scrollLogT = Time.unscaledTime;
+                Debug.Log("[PinchInput] puck scroll " + v);
+            }
+            return v;
+#else
+            return Vector2.zero;
+#endif
+        }
 
         /// <summary>
         /// XRHandSubsystem joint poses are in tracking space, not world. The

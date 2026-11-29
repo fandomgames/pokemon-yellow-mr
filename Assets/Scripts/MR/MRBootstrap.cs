@@ -34,6 +34,7 @@ namespace PokemonYellowMR.MR
             gameObject.AddComponent<PinchInput>();
             var hands = new GameObject("Hands").AddComponent<HandVisuals>();
             new GameObject("PuckPointer").AddComponent<PuckPointerVisual>(); // Aura: visible puck ray
+            new GameObject("HeadDiag").AddComponent<HeadTrackingDiag>();     // Aura: 6DoF diagnosis
 
             _runner = new GameObject("Emulator").AddComponent<EmulatorRunner>();
             _runner.Initialize(saves, messages);

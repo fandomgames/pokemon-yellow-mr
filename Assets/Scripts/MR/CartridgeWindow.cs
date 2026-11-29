@@ -983,6 +983,13 @@ namespace PokemonYellowMR.MR
 
             HandleHand(PinchInput.I.Left, _leftHold);
             HandleHand(PinchInput.I.Right, _rightHold);
+            // Aura: a puck trackpad swipe turns the held window (no stick).
+            if (_leftHold.active || _rightHold.active)
+            {
+                Vector2 sc = PinchInput.PuckScroll();
+                if (Mathf.Abs(sc.x) > 0f)
+                    RotateYaw(Mathf.Clamp(-sc.x * 1.5f, -10f, 10f) * Mathf.Deg2Rad);
+            }
             UpdateStretch();
             UpdateFreeDrift();
             UpdateStartPulse();

@@ -3222,9 +3222,25 @@ namespace PokemonYellowMR.Map
             transform.position = p;
         }
 
+        const float PuckScrollDegPerUnit = 1.5f; // calibrate from "[PinchInput] puck scroll" logs
+        float _twistStartYaw;
+        Quaternion _twistStartRot;
+
+        static float FlatYaw(Vector3 v)
+        {
+            return Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
+        }
+
         void UpdateResize()
         {
             UpdateStickHeight();
+            // Aura: no thumbstick -- a puck trackpad swipe turns the held map.
+            if (_leftHold.active || _rightHold.active)
+            {
+                Vector2 sc = PinchInput.PuckScroll();
+                if (Mathf.Abs(sc.x) > 0f)
+                    transform.Rotate(0f, Mathf.Clamp(-sc.x * PuckScrollDegPerUnit, -10f, 10f), 0f, Space.World);
+            }
             bool both = _leftHold.active && _rightHold.active;
             if (both && !_resizing)
             {
@@ -3235,6 +3251,8 @@ namespace PokemonYellowMR.Map
                     _resizing = true;
                     _resizeStartDist = d;
                     _resizeStartScale = _root.transform.localScale.x;
+                    _twistStartYaw = FlatYaw(PinchInput.I.Right.PinchPoint - PinchInput.I.Left.PinchPoint);
+                    _twistStartRot = transform.rotation;
                 }
             }
             if (!_resizing)
@@ -3248,6 +3266,9 @@ namespace PokemonYellowMR.Map
             _root.transform.localScale = Vector3.one * s;
             transform.position = new Vector3(transform.position.x,
                 _heightY - GroundSlabBlocks * BaseBlock * s, transform.position.z);
+            // Two-handed twist turns the map with the hands (Aura: no stick).
+            float yaw = FlatYaw(PinchInput.I.Right.PinchPoint - PinchInput.I.Left.PinchPoint);
+            transform.rotation = Quaternion.Euler(0f, Mathf.DeltaAngle(_twistStartYaw, yaw), 0f) * _twistStartRot;
             _userScaled = true;
             UpdateScaleLabel();
         }
