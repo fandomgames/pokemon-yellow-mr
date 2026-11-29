@@ -431,6 +431,12 @@ namespace PokemonYellowMR.Inputs
                     Vector2 md = mouse != null ? mouse.delta.ReadValue() : Vector2.zero;
                     bool mClick = mouse != null && mouse.leftButton.isPressed;
 
+                    if (puck != null && puck.click.wasPressedThisFrame)
+                        Debug.Log("[PinchInput] puck CLICK down (OpenXR)");
+                    if (puck != null && puck.secondaryClick.wasPressedThisFrame)
+                        Debug.Log("[PinchInput] puck SECONDARY click down (OpenXR)");
+                    if (mouse != null && mouse.leftButton.wasPressedThisFrame)
+                        Debug.Log("[PinchInput] puck CLICK down (Android mouse)");
                     if (Time.unscaledTime - s_puckLogT > 1f)
                     {
                         s_puckLogT = Time.unscaledTime;
