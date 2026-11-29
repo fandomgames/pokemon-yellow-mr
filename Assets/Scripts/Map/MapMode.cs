@@ -584,9 +584,13 @@ namespace PokemonYellowMR.Map
             return above > -0.05f && above < maxAbove;
         }
 
+        // Aura: its floor estimate reads high (head ~2.1m seated), so allow
+        // more than the Quest's 1.2m to reach a table.
+        const float MaxMapHeight = 2.5f;
+
         public void SetHeight(float y)
         {
-            _heightY = Mathf.Clamp(y, 0f, 1.2f);
+            _heightY = Mathf.Clamp(y, 0f, MaxMapHeight);
             transform.position = new Vector3(transform.position.x, _heightY, transform.position.z);
         }
 
@@ -3142,7 +3146,10 @@ namespace PokemonYellowMR.Map
             else if (hand.UpThisFrame)
             {
                 if (hold.active)
+                {
                     SavePlacement(); // let go of the map: remember its spot
+                    PokemonYellowMR.MR.AppSettings.MapHeight = _heightY;
+                }
                 hold.active = false;
             }
             if (hold.active && !_resizing)
@@ -3196,7 +3203,10 @@ namespace PokemonYellowMR.Map
             }
             float k = 1f - Mathf.Exp(-15f * Time.unscaledDeltaTime);
             Vector3 p = Vector3.Lerp(transform.position, target, k);
-            p.y = _heightY;
+            // Aura: no thumbstick for HEIGHT -- grabbing moves the map up and
+            // down too (saved on release).
+            p.y = Mathf.Clamp(p.y, 0f, MaxMapHeight);
+            _heightY = p.y;
             Camera head = Camera.main;
             if (head != null)
             {

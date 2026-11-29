@@ -38,6 +38,29 @@ namespace PokemonYellowMR.MR
             _dot.SetActive(false);
         }
 
+        readonly System.Collections.Generic.List<UnityEngine.XR.Hands.XRHandSubsystem> _subs =
+            new System.Collections.Generic.List<UnityEngine.XR.Hands.XRHandSubsystem>();
+
+        bool RightHandPoint(out Vector3 p)
+        {
+            p = Vector3.zero;
+            _subs.Clear();
+            SubsystemManager.GetSubsystems(_subs);
+            foreach (var s in _subs)
+            {
+                if (s == null || !s.running || !s.rightHand.isTracked)
+                    continue;
+                Pose pose;
+                if (PinchInput.JointWorld(s.rightHand.GetJoint(UnityEngine.XR.Hands.XRHandJointID.IndexProximal), out pose) ||
+                    PinchInput.JointWorld(s.rightHand.GetJoint(UnityEngine.XR.Hands.XRHandJointID.Palm), out pose))
+                {
+                    p = pose.position;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         void LateUpdate()
         {
             var pi = PinchInput.I;
@@ -55,11 +78,15 @@ namespace PokemonYellowMR.MR
             bool hitSomething = Physics.Raycast(o, d, out hit, MaxLen, 1 << CartridgeWindow.InteractableLayer);
             if (hitSomething)
                 end = hit.point;
-            // Start the visible line a little right-below the eyes so it
-            // reads as a laser, not a line stuck to the nose.
+            // Android XR anchors the puck's aim at the head (the Aura doesn't
+            // track the puck's position). Draw the line from the right hand
+            // holding it when hand tracking sees it; else right-below the eyes.
             Vector3 start = o;
+            Vector3 hand;
             Camera cam = Camera.main;
-            if (cam != null)
+            if (RightHandPoint(out hand))
+                start = hand;
+            else if (cam != null)
                 start = cam.transform.position + cam.transform.right * 0.10f - cam.transform.up * 0.12f;
             _line.SetPosition(0, start);
             _line.SetPosition(1, end);

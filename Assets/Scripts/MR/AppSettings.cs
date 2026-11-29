@@ -180,10 +180,10 @@ namespace PokemonYellowMR.MR
         /// <summary>Floor-map height in meters (0 = guardian floor).</summary>
         public static float MapHeight
         {
-            get => Mathf.Clamp(PlayerPrefs.GetFloat(KMapHeight, 0f), 0f, 1.2f);
+            get => Mathf.Clamp(PlayerPrefs.GetFloat(KMapHeight, 0f), 0f, 2.5f);
             set
             {
-                PlayerPrefs.SetFloat(KMapHeight, Mathf.Clamp(value, 0f, 1.2f));
+                PlayerPrefs.SetFloat(KMapHeight, Mathf.Clamp(value, 0f, 2.5f));
                 PlayerPrefs.Save();
             }
         }
