@@ -33,6 +33,8 @@ namespace PokemonYellowMR.Inputs
         // the game as A + Up during the Game Boy Color boot logo -- the
         // GBC's palette picker -- and turned the game red.
         bool _needRelease = true;
+        float _comboT;
+        bool _comboFired;
 
         public void Initialize(EmulatorRunner runner, CartridgeWindow window)
         {
@@ -115,6 +117,28 @@ namespace PokemonYellowMR.Inputs
 #endif
             trig |= padA;
             aBtn |= padB;
+
+            // Aura: hold Select + Start on the gamepad = bring the window
+            // back in front of you (no controller recenter button here).
+#if ENABLE_INPUT_SYSTEM
+            var rp = UnityEngine.InputSystem.Gamepad.current;
+            bool combo = rp != null && rp.selectButton.isPressed && rp.startButton.isPressed;
+            if (combo)
+            {
+                _comboT += Time.unscaledDeltaTime;
+                if (_comboT > 0.6f && !_comboFired && _window != null && Camera.main != null)
+                {
+                    _comboFired = true;
+                    _window.PlaceInFrontOf(Camera.main.transform);
+                    Debug.Log("[ControllerInput] gamepad Select+Start: window recentred");
+                }
+            }
+            else
+            {
+                _comboT = 0f;
+                _comboFired = false;
+            }
+#endif
 
             bool anyHeld = trig || aBtn || click || grip || bBtn || stick.magnitude > StickDeadzone;
             bool gameReady = _window == null || (_window.IsWindow && !_window.IsHeldByRight);

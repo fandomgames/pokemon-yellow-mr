@@ -19,6 +19,7 @@ namespace PokemonYellowMR.MR
         EmulatorRunner _runner;
         bool _placed;
         float _placeT;
+        float _steadyT;
 
         void Awake()
         {
@@ -76,11 +77,19 @@ namespace PokemonYellowMR.MR
             if (head == null)
                 return;
 
-            // Place once tracking is live (eye off origin) or after a timeout.
+            // Aura: the first frames report the head at ~(0,0,0) before the
+            // floor origin applies -- placing then put the cartridge at the
+            // user's feet. Wait for real position tracking at a plausible
+            // height, steady for 0.5s (fallback after 15s).
             _placeT += Time.unscaledDeltaTime;
-            bool tracked = head.position.sqrMagnitude > 1e-4f;
-            if (!tracked && _placeT < 6f)
+            var hd = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.CenterEye);
+            UnityEngine.XR.InputTrackingState ts = UnityEngine.XR.InputTrackingState.None;
+            hd.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trackingState, out ts);
+            bool tracked = (ts & UnityEngine.XR.InputTrackingState.Position) != 0 && head.position.y > 0.5f;
+            _steadyT = tracked ? _steadyT + Time.unscaledDeltaTime : 0f;
+            if (_steadyT < 0.5f && _placeT < 15f)
                 return;
+            Debug.Log($"[MRBootstrap] placing at head {head.position:F2} (tracked={tracked}, t={_placeT:0.0}s)");
 
             var window = FindObjectOfType<CartridgeWindow>();
             if (window != null)

@@ -590,7 +590,11 @@ namespace PokemonYellowMR.MR
                 if (head == null)
                     return;
                 Vector3 toHead = (head.transform.position - pp.position).normalized;
-                float dot = Vector3.Dot(pp.rotation * Vector3.forward, toHead);
+                // Palm normal = opposite of the palm joint's up (XR Hands: up
+                // is out of the back of the hand, forward toward the
+                // fingertips). Using forward read the palm backwards on the
+                // Aura (about -0.8 with the palm up), so it never opened.
+                float dot = Vector3.Dot(-(pp.rotation * Vector3.up), toHead);
                 _gestureLogT -= Time.unscaledDeltaTime;
                 if (_gestureLogT <= 0f)
                 {
