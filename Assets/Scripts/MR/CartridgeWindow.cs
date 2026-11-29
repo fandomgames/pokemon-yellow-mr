@@ -1242,7 +1242,10 @@ namespace PokemonYellowMR.MR
         /// </summary>
         static bool FarAllowed(PinchInput.HandState hand)
         {
-            return hand.IsController;
+            // Aura: no controller laser, and the window opens out of arm's
+            // reach -- hands must be able to point at it from a distance.
+            // (Quest keeps remote grabs controller-only.)
+            return true;
         }
 
         /// <summary>Corner handle: grab + drag radially to resize (Step 4).</summary>

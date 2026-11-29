@@ -244,7 +244,14 @@ namespace PokemonYellowMR.Inputs
                 float strength = 0f;
                 bool havePinch = false;
 
-                if (TryHandPinch(sys, out strength))
+                // Aura: the puck wins the right side while it is in use --
+                // the hand holding it is still tracked, and used to always
+                // take priority, so the puck was ignored.
+                if (!IsLeft && PuckActive() && TryPuckPinch(out strength))
+                {
+                    havePinch = true;
+                }
+                else if (TryHandPinch(sys, out strength))
                 {
                     havePinch = true;
                 }
@@ -254,7 +261,7 @@ namespace PokemonYellowMR.Inputs
                 }
                 else if (!IsLeft && TryPuckPinch(out strength))
                 {
-                    havePinch = true;
+                    havePinch = true; // hand not tracked: puck as fallback
                 }
 
                 if (havePinch)
@@ -367,10 +374,46 @@ namespace PokemonYellowMR.Inputs
             /// "controller" path: ray grabs/taps on the window, map and
             /// buttons, like the Quest controller laser (IsController = true).
             /// </summary>
+            static bool s_devicesLogged;
+            static float s_puckActiveUntil = -1f;
+            static Quaternion s_puckLastRot;
+            const float PuckActiveSeconds = 2.5f;
+
+            /// <summary>Puck clicked, scrolled or aimed (rotated) recently.</summary>
+            static bool PuckActive()
+            {
+#if ENABLE_INPUT_SYSTEM
+                var puck = UnityEngine.InputSystem.InputSystem.GetDevice<
+                    UnityEngine.XR.OpenXR.Features.Interactions.AndroidMouseInteractionProfile.AndroidMouseInteraction>();
+                if (puck == null || !puck.added)
+                    return false;
+                Quaternion r = puck.aim.rotation.ReadValue();
+                bool moved = Quaternion.Angle(r, s_puckLastRot) > 0.5f;
+                s_puckLastRot = r;
+                if (puck.click.isPressed || puck.secondaryClick.isPressed ||
+                    puck.scroll.ReadValue().sqrMagnitude > 0f || moved)
+                {
+                    if (s_puckActiveUntil < 0f)
+                        Debug.Log("[PinchInput] Aura puck active (pointer)");
+                    s_puckActiveUntil = Time.unscaledTime + PuckActiveSeconds;
+                }
+                return Time.unscaledTime < s_puckActiveUntil;
+#else
+                return false;
+#endif
+            }
+
             bool TryPuckPinch(out float strength)
             {
                 strength = 0f;
 #if ENABLE_INPUT_SYSTEM
+                if (!s_devicesLogged && Time.unscaledTime > 8f)
+                {
+                    // Aura diagnosis: which Input System devices exist (puck?).
+                    s_devicesLogged = true;
+                    foreach (var d in UnityEngine.InputSystem.InputSystem.devices)
+                        Debug.Log("[PinchInput] input device: " + d.layout + " '" + d.displayName + "' (" + d.GetType().Name + ")");
+                }
                 try
                 {
                     var puck = UnityEngine.InputSystem.InputSystem.GetDevice<
