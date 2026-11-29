@@ -623,13 +623,11 @@ namespace PokemonYellowMR.MR
         {
             try
             {
-                float[] avail = OVRPlugin.systemDisplayFrequenciesAvailable;
-                if (avail != null && avail.Length > 0)
-                {
-                    System.Array.Sort(avail);
-                    _rates = avail;
-                }
-                float cur = OVRPlugin.systemDisplayFrequency;
+                // Aura: no OVRPlugin refresh control. Report the display's
+                // rate; the RATE row does nothing on Android XR.
+                _rates = new float[] { Screen.currentResolution.refreshRateRatio.numerator > 0
+                    ? (float)Screen.currentResolution.refreshRateRatio.value : 0f };
+                float cur = _rates[0];
                 _rateIdx = 0;
                 float best = float.MaxValue;
                 for (int i = 0; i < _rates.Length; i++)
@@ -653,15 +651,7 @@ namespace PokemonYellowMR.MR
             if (_rates.Length == 0)
                 return;
             _rateIdx = (_rateIdx + 1) % _rates.Length;
-            try
-            {
-                OVRPlugin.systemDisplayFrequency = _rates[_rateIdx];
-                Debug.Log("[PauseMenu] refresh -> " + _rates[_rateIdx]);
-            }
-            catch (System.Exception e)
-            {
-                Debug.LogWarning("[PauseMenu] refresh set failed: " + e.Message);
-            }
+            Debug.Log("[PauseMenu] refresh rate is fixed on Aura");
             RefreshLabels();
         }
 
@@ -707,7 +697,7 @@ namespace PokemonYellowMR.MR
             float actual = 0f;
             try
             {
-                actual = OVRPlugin.systemDisplayFrequency;
+                actual = (float)Screen.currentResolution.refreshRateRatio.value;
             }
             catch
             {

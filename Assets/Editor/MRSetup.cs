@@ -17,16 +17,13 @@ namespace PokemonYellowMR.Editor
     public static class MRSetup
     {
         const string ScenePath = "Assets/Scenes/Main.unity";
-        const string RigPrefabPath = "Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab";
         const string AppId = "com.Farrah.PokemonYellowMR";
 
+        // Aura (Android XR) branch: no Meta features. Hand tracking for
+        // pinch/grab/poke; the Android XR feature IDs are added once read
+        // from the resolved com.unity.xr.androidxr-openxr package.
         static readonly string[] RequiredAndroidFeatures = new string[]
         {
-            "com.unity.openxr.feature.input.oculustouch",
-            "com.meta.openxr.feature.subsampledLayout",
-            "com.meta.openxr.feature.foveation",
-            "com.meta.openxr.feature.metaxr",
-            "com.unity.openxr.feature.input.metahandtrackingaim",
             "com.unity.openxr.feature.input.handtracking",
         };
 
@@ -35,7 +32,7 @@ namespace PokemonYellowMR.Editor
         {
             MapDataImporter.Import();
             PlayerSettingsStep();
-            ProjectConfigStep();
+            EnsureRuntimeShaders();
             BuildSceneStep();
             VerifyXRStep();
             AssetDatabase.SaveAssets();
@@ -45,7 +42,7 @@ namespace PokemonYellowMR.Editor
         public static void PlayerSettingsStep()
         {
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, AppId);
-            PlayerSettings.productName = "Pokemon Yellow MR";
+            PlayerSettings.productName = "Pokemon Yellow MR (Aura)";
             PlayerSettings.companyName = "Farrah";
             PlayerSettings.bundleVersion = "0.1.0";
             PlayerSettings.Android.bundleVersionCode = 1;
@@ -58,23 +55,6 @@ namespace PokemonYellowMR.Editor
             PlayerSettings.virtualRealitySplashScreen = null;
             PlayerSettings.colorSpace = ColorSpace.Linear;
             Debug.Log("[MRSetup] VERIFY-PLAYER app=" + AppId + " min=32 target=34 vulkan arm64 splash=off");
-        }
-
-        public static void ProjectConfigStep()
-        {
-            var cfg = OVRProjectConfig.CachedProjectConfig;
-            cfg.handTrackingSupport = OVRProjectConfig.HandTrackingSupport.ControllersAndHands;
-            cfg.handTrackingFrequency = OVRProjectConfig.HandTrackingFrequency.HIGH;
-            cfg.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Supported;
-            cfg.systemLoadingScreenBackground =
-                OVRProjectConfig.SystemLoadingScreenBackground.ContextualPassthrough;
-            OVRProjectConfig.CommitProjectConfig(cfg);
-            var check = OVRProjectConfig.CachedProjectConfig;
-            Debug.Log("[MRSetup] VERIFY-CONFIG hands=" + check.handTrackingSupport +
-                      " freq=" + check.handTrackingFrequency +
-                      " passthrough=" + check.insightPassthroughSupport +
-                      " splashBg=" + check.systemLoadingScreenBackground);
-            EnsureRuntimeShaders();
         }
 
         /// <summary>
@@ -134,72 +114,51 @@ namespace PokemonYellowMR.Editor
             Debug.Log("[MRSetup] VERIFY-SHADERS included=" + arr.arraySize + " added=" + added);
         }
 
+        /// <summary>
+        /// Aura scene, rebuilt from scratch each run (the Quest scene held a
+        /// Meta OVRCameraRig prefab that no longer exists here): an "XRRig"
+        /// tracking-space root with a Main Camera driven by the Input
+        /// System's TrackedPoseDriver (XR HMD centre eye), a light, and the
+        /// MRBootstrap. Camera clears to transparent black (see-through on
+        /// the Aura's additive display).
+        /// </summary>
         public static void BuildSceneStep()
         {
-            string full = Path.Combine(Directory.GetCurrentDirectory(), ScenePath);
-            Scene scene = File.Exists(full)
-                ? EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single)
-                : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            var rigPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RigPrefabPath);
-            if (rigPrefab == null)
-                throw new System.Exception("rig prefab missing: " + RigPrefabPath);
+            var rig = new GameObject("XRRig");
+            SceneManager.MoveGameObjectToScene(rig, scene);
+            var camGo = new GameObject("Main Camera");
+            camGo.tag = "MainCamera";
+            camGo.transform.SetParent(rig.transform, false);
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            cam.nearClipPlane = 0.02f;
+            cam.farClipPlane = 100f;
+            camGo.AddComponent<AudioListener>();
+            var tpd = camGo.AddComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
+            var pos = new UnityEngine.InputSystem.InputAction("HeadPosition",
+                UnityEngine.InputSystem.InputActionType.Value, "<XRHMD>/centerEyePosition");
+            var rot = new UnityEngine.InputSystem.InputAction("HeadRotation",
+                UnityEngine.InputSystem.InputActionType.Value, "<XRHMD>/centerEyeRotation");
+            tpd.positionInput = new UnityEngine.InputSystem.InputActionProperty(pos);
+            tpd.rotationInput = new UnityEngine.InputSystem.InputActionProperty(rot);
 
-            var rig = Object.FindObjectOfType<OVRCameraRig>();
-            if (rig == null)
-            {
-                var go = (GameObject)PrefabUtility.InstantiatePrefab(rigPrefab, scene);
-                go.name = "OVRCameraRig";
-                rig = go.GetComponent<OVRCameraRig>();
-            }
+            var lightGo = new GameObject("Directional Light");
+            var l = lightGo.AddComponent<Light>();
+            l.type = LightType.Directional;
+            lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            SceneManager.MoveGameObjectToScene(lightGo, scene);
 
-            // The template's default camera would render an opaque skybox over passthrough.
-            foreach (var cam in Object.FindObjectsOfType<Camera>())
-            {
-                if (cam.GetComponentInParent<OVRCameraRig>() == null)
-                    Object.DestroyImmediate(cam.gameObject);
-            }
-            if (Object.FindObjectOfType<Light>() == null)
-            {
-                var lightGo = new GameObject("Directional Light");
-                var l = lightGo.AddComponent<Light>();
-                l.type = LightType.Directional;
-                lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
-                SceneManager.MoveGameObjectToScene(lightGo, scene);
-            }
-
-            var manager = rig.GetComponent<OVRManager>();
-            manager.trackingOriginType = OVRManager.TrackingOrigin.FloorLevel;
-            manager.isInsightPassthroughEnabled = true;
-
-            var layer = rig.GetComponent<OVRPassthroughLayer>();
-            if (layer == null)
-                layer = rig.gameObject.AddComponent<OVRPassthroughLayer>();
-            layer.enabled = true;
-            layer.hidden = false;
-
-            int cams = 0;
-            foreach (var cam in rig.GetComponentsInChildren<Camera>(true))
-            {
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                var sky = cam.GetComponent<Skybox>();
-                if (sky != null)
-                    Object.DestroyImmediate(sky);
-                cams++;
-            }
-
-            if (Object.FindObjectOfType<MRBootstrap>() == null)
-            {
-                var boot = new GameObject("MRBootstrap");
-                boot.AddComponent<MRBootstrap>();
-                SceneManager.MoveGameObjectToScene(boot, scene);
-            }
+            var boot = new GameObject("MRBootstrap");
+            boot.AddComponent<MRBootstrap>();
+            SceneManager.MoveGameObjectToScene(boot, scene);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes =
                 new EditorBuildSettingsScene[] { new EditorBuildSettingsScene(ScenePath, true) };
-            Debug.Log($"[MRSetup] VERIFY-SCENE rig=1 layer=1 cameras={cams} bootstrap=1");
+            Debug.Log("[MRSetup] VERIFY-SCENE aura rig=XRRig camera=TrackedPoseDriver bootstrap=1");
         }
 
         public static void VerifyXRStep()
@@ -336,7 +295,7 @@ namespace PokemonYellowMR.Editor
             WarmOpenXRSettings();
             string dir = Path.Combine(Directory.GetCurrentDirectory(), "Builds");
             Directory.CreateDirectory(dir);
-            string apk = Path.Combine(dir, "PokemonYellowMR.apk");
+            string apk = Path.Combine(dir, "PokemonYellowMR-Aura.apk");
             var opts = new BuildPlayerOptions
             {
                 scenes = new string[] { ScenePath },

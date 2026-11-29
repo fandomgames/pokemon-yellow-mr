@@ -859,9 +859,7 @@ namespace PokemonYellowMR.MR
 
         static Transform HeadTransform()
         {
-            var rig = Object.FindObjectOfType<OVRCameraRig>();
-            if (rig != null && rig.centerEyeAnchor != null)
-                return rig.centerEyeAnchor;
+            // Aura: the Main Camera is the head (no OVRCameraRig).
             if (Camera.main != null)
                 return Camera.main.transform;
             return null;

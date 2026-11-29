@@ -91,6 +91,31 @@ namespace PokemonYellowMR.Inputs
                     bBtn = sb;
             }
 
+            // Aura: Bluetooth gamepad (8BitDo Lite 2, D-input) via the Input
+            // System, merged into the same path as the Touch controller --
+            // so the same "window open, all released once" gate applies.
+            // In D-input mode its D-pad arrives as the left stick: both count.
+            bool padA = false, padB = false;
+#if ENABLE_INPUT_SYSTEM
+            var pad = UnityEngine.InputSystem.Gamepad.current;
+            if (pad != null)
+            {
+                Vector2 dp = pad.dpad.ReadValue();
+                Vector2 ls = pad.leftStick.ReadValue();
+                Vector2 pv = dp.sqrMagnitude > ls.sqrMagnitude ? dp : ls;
+                if (pv.sqrMagnitude > stick.sqrMagnitude)
+                    stick = pv;
+                // Game Boy A is the right face button, B the bottom/left one
+                // (Nintendo layout, as on the Lite 2).
+                padA = pad.buttonEast.isPressed || pad.buttonNorth.isPressed;
+                padB = pad.buttonSouth.isPressed || pad.buttonWest.isPressed;
+                click |= pad.startButton.isPressed;
+                grip |= pad.selectButton.isPressed;
+            }
+#endif
+            trig |= padA;
+            aBtn |= padB;
+
             bool anyHeld = trig || aBtn || click || grip || bBtn || stick.magnitude > StickDeadzone;
             bool gameReady = _window == null || (_window.IsWindow && !_window.IsHeldByRight);
             if (!gameReady)

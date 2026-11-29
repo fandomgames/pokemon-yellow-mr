@@ -34,9 +34,10 @@ namespace PokemonYellowMR.Inputs
         {
             if (_trackingSpace == null)
             {
-                var rig = FindObjectOfType<OVRCameraRig>();
-                if (rig != null)
-                    _trackingSpace = rig.trackingSpace;
+                // Aura: hand joints are relative to the XR rig root, the
+                // Main Camera's parent (no OVRCameraRig on Android XR).
+                if (Camera.main != null)
+                    _trackingSpace = Camera.main.transform.parent;
             }
             if (_trackingSpace == null)
                 return p;

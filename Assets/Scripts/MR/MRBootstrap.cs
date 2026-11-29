@@ -68,12 +68,8 @@ namespace PokemonYellowMR.MR
         {
             if (_placed)
                 return;
-            var rig = FindObjectOfType<OVRCameraRig>();
-            Transform head = null;
-            if (rig != null && rig.centerEyeAnchor != null)
-                head = rig.centerEyeAnchor;
-            else if (Camera.main != null)
-                head = Camera.main.transform;
+            // Aura (Android XR): plain XR camera rig, no OVRCameraRig.
+            Transform head = Camera.main != null ? Camera.main.transform : null;
             if (head == null)
                 return;
 
@@ -108,45 +104,34 @@ namespace PokemonYellowMR.MR
             _placed = true;
         }
 
+        /// <summary>
+        /// Aura (Android XR) rig: the scene's Main Camera under an "XRRig"
+        /// tracking-space root (MRSetup builds it). Floor-level tracking via
+        /// the generic XR input subsystem; the camera clears to transparent
+        /// black, which is see-through on the Aura's additive display.
+        /// </summary>
         void EnsureRig()
         {
-            var rig = FindObjectOfType<OVRCameraRig>();
-            if (rig == null)
+            Camera cam = Camera.main;
+            if (cam == null)
             {
-                Debug.LogError("[MRBootstrap] NO OVRCameraRig in scene; setup script must add it.");
+                Debug.LogError("[MRBootstrap] NO Main Camera in scene; setup script must add the XR rig.");
                 return;
             }
-
-            var manager = rig.GetComponent<OVRManager>();
-            if (manager != null)
+            var subs = new System.Collections.Generic.List<UnityEngine.XR.XRInputSubsystem>();
+            SubsystemManager.GetSubsystems(subs);
+            bool floor = false;
+            foreach (var s in subs)
             {
-                manager.trackingOriginType = OVRManager.TrackingOrigin.FloorLevel;
-                manager.isInsightPassthroughEnabled = true;
+                if (s != null && s.TrySetTrackingOriginMode(UnityEngine.XR.TrackingOriginModeFlags.Floor))
+                    floor = true;
             }
-            else
-            {
-                Debug.LogError("[MRBootstrap] OVRCameraRig has no OVRManager.");
-            }
-
-            var layer = rig.GetComponent<OVRPassthroughLayer>();
-            if (layer == null)
-            {
-                Debug.LogWarning("[MRBootstrap] no scene passthrough layer; adding at runtime " +
-                                 "(manifest entry may be missing — fix the scene).");
-                layer = rig.gameObject.AddComponent<OVRPassthroughLayer>();
-            }
-            layer.enabled = true;
-            layer.hidden = false;
-
-            foreach (var cam in rig.GetComponentsInChildren<Camera>(true))
-            {
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                var skybox = cam.GetComponent<Skybox>();
-                if (skybox != null)
-                    Destroy(skybox);
-            }
-            Debug.Log("[MRBootstrap] rig OK (FloorLevel, passthrough, transparent cameras).");
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            var skybox = cam.GetComponent<Skybox>();
+            if (skybox != null)
+                Destroy(skybox);
+            Debug.Log("[MRBootstrap] Aura rig OK (floor=" + floor + ", transparent camera).");
         }
 
     }
