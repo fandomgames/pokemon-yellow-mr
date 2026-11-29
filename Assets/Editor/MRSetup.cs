@@ -190,40 +190,54 @@ namespace PokemonYellowMR.Editor
             if (!loaderOk)
                 FixLoader(gsPath);
 
-            // OpenXR features, read + self-heal.
-            string fxPath = "Assets/XR/Settings/OpenXR Package Settings.asset";
-            int enabledCount = 0;
-            var found = new System.Collections.Generic.HashSet<string>();
-            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(fxPath))
+            ConfigureAuraOpenXR();
+        }
+
+        /// <summary>
+        /// Aura OpenXR features via the public settings API: Android XR
+        /// support, the puck (Android Mouse Interaction Profile), hand
+        /// interaction + XR Hands tracking, and our see-through blend mode
+        /// request. Any leftover Meta/Oculus profile is switched off.
+        /// </summary>
+        static void ConfigureAuraOpenXR()
+        {
+            UnityEditor.XR.OpenXR.Features.FeatureHelpers.RefreshFeatures(BuildTargetGroup.Android);
+            var settings = UnityEngine.XR.OpenXR.OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android);
+            if (settings == null)
+                throw new System.Exception("no OpenXR settings for Android");
+            var want = new System.Collections.Generic.HashSet<System.Type>
             {
-                if (asset == null)
+                typeof(UnityEngine.XR.OpenXR.Features.Android.AndroidXRSupportFeature),
+                typeof(UnityEngine.XR.OpenXR.Features.Interactions.AndroidMouseInteractionProfile),
+                typeof(UnityEngine.XR.OpenXR.Features.Interactions.HandInteractionProfile),
+                typeof(UnityEngine.XR.Hands.OpenXR.HandTracking),
+                typeof(AuraSeeThroughFeature),
+            };
+            int on = 0;
+            foreach (var f in settings.GetFeatures())
+            {
+                if (f == null)
                     continue;
-                var so = new SerializedObject(asset);
-                var fid = so.FindProperty("featureIdInternal");
-                var en = so.FindProperty("m_enabled");
-                if (fid == null || en == null)
-                    continue;
-                string id = fid.stringValue + " " + asset.name;
-                if (en.boolValue)
+                string n = f.GetType().FullName;
+                bool isMeta = n.Contains("Oculus") || n.Contains(".Meta") || n.Contains("Meta");
+                if (want.Contains(f.GetType()))
+                    f.enabled = true;
+                else if (isMeta && f.enabled)
+                    f.enabled = false;
+                if (f.enabled)
                 {
-                    enabledCount++;
-                    found.Add(id);
+                    on++;
+                    Debug.Log("[MRSetup] VERIFY-XR feature on: " + n);
                 }
             }
-            foreach (string req in RequiredAndroidFeatures)
+            foreach (var t in want)
             {
-                bool ok = false;
-                foreach (string f in found)
-                {
-                    if (f.StartsWith(req) && f.Contains("Android"))
-                        ok = true;
-                }
-                if (!ok)
-                    EnableFeature(fxPath, req);
+                if (settings.GetFeature(t) == null)
+                    throw new System.Exception("OpenXR feature not found for Android: " + t.FullName);
             }
-            Debug.Log($"[MRSetup] VERIFY-XR features enabled={enabledCount}");
-            foreach (string f in found)
-                Debug.Log("[MRSetup] VERIFY-XR feature: " + f);
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[MRSetup] VERIFY-XR aura features enabled={on}");
         }
 
         static void FixLoader(string gsPath)

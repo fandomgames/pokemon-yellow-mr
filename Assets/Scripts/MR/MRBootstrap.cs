@@ -23,6 +23,7 @@ namespace PokemonYellowMR.MR
         void Awake()
         {
             EnsureRig();
+            RequestHandTracking();
 
             var messages = new GameObject("Messages").AddComponent<MessagePanel>();
             messages.Initialize();
@@ -102,6 +103,27 @@ namespace PokemonYellowMR.MR
                 window.PlaceInFrontOf(head);
             }
             _placed = true;
+        }
+
+        /// <summary>
+        /// Android XR hand tracking is a runtime permission (declared in the
+        /// manifest by Editor/AuraManifest). Without it XR Hands gets no
+        /// joints and pinch/grab/poke do nothing.
+        /// </summary>
+        void RequestHandTracking()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            const string perm = "android.permission.HAND_TRACKING";
+            if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(perm))
+            {
+                Debug.Log("[MRBootstrap] hand tracking permission: granted");
+                return;
+            }
+            var cb = new UnityEngine.Android.PermissionCallbacks();
+            cb.PermissionGranted += p => Debug.Log("[MRBootstrap] hand tracking permission: granted");
+            cb.PermissionDenied += p => Debug.LogWarning("[MRBootstrap] hand tracking permission: DENIED");
+            UnityEngine.Android.Permission.RequestUserPermission(perm, cb);
+#endif
         }
 
         /// <summary>

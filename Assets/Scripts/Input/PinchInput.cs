@@ -252,6 +252,10 @@ namespace PokemonYellowMR.Inputs
                 {
                     havePinch = true;
                 }
+                else if (!IsLeft && TryPuckPinch(out strength))
+                {
+                    havePinch = true;
+                }
 
                 if (havePinch)
                 {
@@ -355,6 +359,41 @@ namespace PokemonYellowMR.Inputs
                 {
                     return false;
                 }
+            }
+
+            /// <summary>
+            /// Aura puck trackpad (OpenXR Android Mouse Interaction Profile):
+            /// a 3D pointer ray (aim pose) plus click. Drives the right-side
+            /// "controller" path: ray grabs/taps on the window, map and
+            /// buttons, like the Quest controller laser (IsController = true).
+            /// </summary>
+            bool TryPuckPinch(out float strength)
+            {
+                strength = 0f;
+#if ENABLE_INPUT_SYSTEM
+                try
+                {
+                    var puck = UnityEngine.InputSystem.InputSystem.GetDevice<
+                        UnityEngine.XR.OpenXR.Features.Interactions.AndroidMouseInteractionProfile.AndroidMouseInteraction>();
+                    if (puck == null || !puck.added)
+                        return false;
+                    strength = puck.click.isPressed ? 1f : 0f;
+                    Pose p = ToWorld(new Pose(puck.aim.position.ReadValue(), puck.aim.rotation.ReadValue()));
+                    IsController = true;
+                    SetPinch(p.position);
+                    SetRay(p.position, p.rotation * Vector3.forward);
+                    HasPose = true;
+                    HasPokePoint = false;
+                    _rayValid = true;
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+#else
+                return false;
+#endif
             }
 
             bool TryControllerPinch(out float strength)
