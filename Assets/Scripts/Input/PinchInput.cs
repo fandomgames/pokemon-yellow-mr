@@ -390,8 +390,10 @@ namespace PokemonYellowMR.Inputs
                 Quaternion r = puck.aim.rotation.ReadValue();
                 bool moved = Quaternion.Angle(r, s_puckLastRot) > 0.5f;
                 s_puckLastRot = r;
+                var m = UnityEngine.InputSystem.Mouse.current;
+                bool mouseUsed = m != null && (m.leftButton.isPressed || m.delta.ReadValue().sqrMagnitude > 0f);
                 if (puck.click.isPressed || puck.secondaryClick.isPressed ||
-                    puck.scroll.ReadValue().sqrMagnitude > 0f || moved)
+                    puck.scroll.ReadValue().sqrMagnitude > 0f || moved || mouseUsed)
                 {
                     if (s_puckActiveUntil < 0f)
                         Debug.Log("[PinchInput] Aura puck active (pointer)");
@@ -402,6 +404,10 @@ namespace PokemonYellowMR.Inputs
                 return false;
 #endif
             }
+
+            static float s_puckLogT;
+            static float s_mouseYaw, s_mousePitch;
+            const float MouseDegPerPx = 0.12f;
 
             bool TryPuckPinch(out float strength)
             {
@@ -418,20 +424,57 @@ namespace PokemonYellowMR.Inputs
                 {
                     var puck = UnityEngine.InputSystem.InputSystem.GetDevice<
                         UnityEngine.XR.OpenXR.Features.Interactions.AndroidMouseInteractionProfile.AndroidMouseInteraction>();
-                    if (puck == null || !puck.added)
+                    var mouse = UnityEngine.InputSystem.Mouse.current;
+                    Vector3 xrPos = puck != null ? puck.aim.position.ReadValue() : Vector3.zero;
+                    Quaternion xrRot = puck != null ? puck.aim.rotation.ReadValue() : Quaternion.identity;
+                    bool xrClick = puck != null && puck.click.isPressed;
+                    Vector2 md = mouse != null ? mouse.delta.ReadValue() : Vector2.zero;
+                    bool mClick = mouse != null && mouse.leftButton.isPressed;
+
+                    if (Time.unscaledTime - s_puckLogT > 1f)
+                    {
+                        s_puckLogT = Time.unscaledTime;
+                        Debug.Log($"[PinchInput] puck xr: pos={xrPos} rot={xrRot.eulerAngles} click={xrClick} | mouse: delta={md} left={mClick} yaw={s_mouseYaw:0} pitch={s_mousePitch:0}");
+                    }
+
+                    // Prefer the OpenXR pointer when it reports a real pose;
+                    // otherwise steer a head-anchored ray with the trackpad
+                    // (the puck also shows up as a plain Android mouse).
+                    bool xrValid = puck != null && puck.added &&
+                                   (xrPos.sqrMagnitude > 1e-6f || Quaternion.Angle(xrRot, Quaternion.identity) > 0.01f);
+                    Camera cam = Camera.main;
+                    if (xrValid)
+                    {
+                        strength = (xrClick || mClick) ? 1f : 0f;
+                        Pose p = ToWorld(new Pose(xrPos, xrRot));
+                        IsController = true;
+                        SetPinch(p.position);
+                        SetRay(p.position, p.rotation * Vector3.forward);
+                    }
+                    else if (mouse != null && cam != null)
+                    {
+                        s_mouseYaw = Mathf.Clamp(s_mouseYaw + md.x * MouseDegPerPx, -50f, 50f);
+                        s_mousePitch = Mathf.Clamp(s_mousePitch - md.y * MouseDegPerPx, -40f, 40f);
+                        strength = mClick ? 1f : 0f;
+                        Transform h = cam.transform;
+                        Vector3 dir = h.rotation * Quaternion.Euler(s_mousePitch, s_mouseYaw, 0f) * Vector3.forward;
+                        Vector3 o = h.position + h.right * 0.12f - h.up * 0.15f; // ray starts off to the right-low
+                        IsController = true;
+                        SetPinch(o);
+                        SetRay(o, dir);
+                    }
+                    else
+                    {
                         return false;
-                    strength = puck.click.isPressed ? 1f : 0f;
-                    Pose p = ToWorld(new Pose(puck.aim.position.ReadValue(), puck.aim.rotation.ReadValue()));
-                    IsController = true;
-                    SetPinch(p.position);
-                    SetRay(p.position, p.rotation * Vector3.forward);
+                    }
                     HasPose = true;
                     HasPokePoint = false;
                     _rayValid = true;
                     return true;
                 }
-                catch
+                catch (System.Exception e)
                 {
+                    Debug.LogWarning("[PinchInput] puck read failed: " + e.Message);
                     return false;
                 }
 #else
