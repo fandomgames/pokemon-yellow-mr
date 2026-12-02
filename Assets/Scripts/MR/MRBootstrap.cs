@@ -98,20 +98,24 @@ namespace PokemonYellowMR.MR
                 Quaternion rot;
                 float scaleF;
                 bool isWindow;
-                if (AppSettings.LoadWindowPlacement(out pos, out rot, out scaleF, out isWindow) &&
-                    WindowPlacement.IsInFrontOfUser(head.position, head.forward, pos))
+                bool saved = AppSettings.LoadWindowPlacement(out pos, out rot, out scaleF, out isWindow);
+                if (saved && isWindow && WindowPlacement.WithinReach(head.position, pos))
                 {
-                    // Restores the remembered window size; the window
-                    // itself reopens at its saved spot on the next open.
-                    window.RestorePlacement(pos, rot, scaleF, isWindow);
+                    // Farrah: the window comes back where she left it, as
+                    // the window (same spot, rotation and size), wherever
+                    // she is looking -- no cartridge ritual on every boot.
+                    window.RestorePlacement(pos, rot, scaleF, true);
+                    Debug.Log("[MRBootstrap] window restored where it was left at " + pos);
                 }
-                // Always boot to the cartridge: opening it into the window
-                // is the ritual, never skipped by a saved window mode.
-                window.ShowCartridge();
-                // ...and the cartridge always spawns close, within reach.
-                // Restoring the saved spot put it wherever the window was
-                // last left (~1.35m+ away).
-                window.PlaceInFrontOf(head);
+                else
+                {
+                    // First run, it was left as the cartridge, or the saved
+                    // spot is out of reach: the cartridge, close in front.
+                    if (saved && WindowPlacement.WithinReach(head.position, pos))
+                        window.RestorePlacement(pos, rot, scaleF, isWindow); // keeps its size
+                    window.ShowCartridge();
+                    window.PlaceInFrontOf(head);
+                }
             }
             _placed = true;
         }

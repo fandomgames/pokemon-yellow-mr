@@ -30,6 +30,17 @@ namespace PokemonYellowMR.MR
             rot = Quaternion.LookRotation(fwd, Vector3.up);
         }
 
+        /// <summary>Saved spot is a sane distance from the head (any direction).</summary>
+        public static bool WithinReach(Vector3 headPos, Vector3 pos)
+        {
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.y) || float.IsNaN(pos.z))
+                return false;
+            Vector3 to = pos - headPos;
+            to.y = 0f;
+            float dist = to.magnitude;
+            return dist >= MinRestoreDist && dist <= MaxRestoreDist;
+        }
+
         public static bool IsInFrontOfUser(Vector3 headPos, Vector3 headForward, Vector3 pos)
         {
             if (float.IsNaN(pos.x) || float.IsNaN(pos.y) || float.IsNaN(pos.z))
