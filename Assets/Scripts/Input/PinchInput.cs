@@ -97,7 +97,7 @@ namespace PokemonYellowMR.Inputs
         XRHandSubsystem RunningSubsystem()
         {
             _subs.Clear();
-            SubsystemManager.GetInstances(_subs);
+            SubsystemManager.GetSubsystems(_subs);
             foreach (var s in _subs)
             {
                 if (s != null && s.running)
