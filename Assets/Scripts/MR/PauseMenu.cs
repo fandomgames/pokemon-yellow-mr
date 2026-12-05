@@ -44,6 +44,8 @@ namespace PokemonYellowMR.MR
         Button3D _btnVoxel;
         Button3D _btnDebug;
         Button3D _btnHeight;
+        Button3D _btnProfile;
+        Button3D _btnQuit;
         GameObject _cursor;
         readonly List<Button3D> _buttons = new List<Button3D>();
         readonly List<float> _rowY = new List<float>();
@@ -94,8 +96,8 @@ namespace PokemonYellowMR.MR
             var border = GameObject.CreatePrimitive(PrimitiveType.Quad);
             border.name = "MenuBorder";
             border.transform.SetParent(_panel.transform, false);
-            border.transform.localScale = new Vector3(0.72f, 0.90f, 1f);
-            border.transform.localPosition = new Vector3(0f, 0f, 0.001f);
+            border.transform.localScale = new Vector3(0.72f, 0.99f, 1f);
+            border.transform.localPosition = new Vector3(0f, -0.03f, 0.001f);
             Destroy(border.GetComponent<Collider>());
             var dm = new Material(Shader.Find("Unlit/Color"));
             dm.color = new Color(0.09f, 0.09f, 0.14f);
@@ -104,7 +106,8 @@ namespace PokemonYellowMR.MR
             var bg = GameObject.CreatePrimitive(PrimitiveType.Quad);
             bg.name = "MenuBg";
             bg.transform.SetParent(_panel.transform, false);
-            bg.transform.localScale = new Vector3(0.70f, 0.88f, 1f);
+            bg.transform.localScale = new Vector3(0.70f, 0.97f, 1f);
+            bg.transform.localPosition = new Vector3(0f, -0.03f, 0f);
             Destroy(bg.GetComponent<Collider>());
             var bm = new Material(Shader.Find("Custom/TintTransparent"));
             // Mid-tone card: the panel fills most of the view at 0.9m, and a
@@ -200,6 +203,20 @@ namespace PokemonYellowMR.MR
             {
                 AppSettings.Debug = !AppSettings.Debug;
                 RefreshLabels();
+            });
+            _btnProfile = AddRow(16, rs, "PROFILE", () =>
+            {
+                // Phase 2 tile-profile switch. MapMode reads it in
+                // BuildShell, and built meshes are cached per map, so the
+                // change fully applies after an app restart.
+                AppSettings.UseTileProfile = !AppSettings.UseTileProfile;
+                RefreshLabels();
+            });
+            _btnQuit = AddRow(17, rs, "QUIT", () =>
+            {
+                // Exit to Home Space. Panel was grown one row (bg/border
+                // above) so this bottom row stays on the card.
+                Application.Quit();
             });
             _btnHeight = AddRow(15, rs, "HEIGHT", () =>
             {
@@ -545,7 +562,7 @@ namespace PokemonYellowMR.MR
             if (_cooldown > 0f)
                 return;
             _subs.Clear();
-            SubsystemManager.GetInstances(_subs);
+            SubsystemManager.GetSubsystems(_subs);
             XRHandSubsystem sys = null;
             foreach (var s in _subs)
             {
@@ -727,6 +744,7 @@ namespace PokemonYellowMR.MR
             _btnVoxel.SetText("VOXEL " + VoxelName(AppSettings.Voxel));
             _btnDebug.SetText(AppSettings.Debug ? "DEBUG ON" : "DEBUG OFF");
             _btnHeight.SetText($"HEIGHT {AppSettings.MapHeight:0.00}M");
+            _btnProfile.SetText(AppSettings.UseTileProfile ? "PROFILE ON" : "PROFILE OFF");
             _btnMap.SetText(_mapMode != null && _mapMode.IsActive ? "MAP: ON" : "MAP: OFF");
             _btnRecenter.SetText("RECENTER");
             _btnResume.SetText("RESUME");

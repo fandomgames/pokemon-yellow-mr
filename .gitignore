@@ -22,6 +22,9 @@ ROMs/
 Assets/Resources/MapData/*.json
 Assets/Resources/MapData/*.txt
 Assets/Resources/MapData/*.txt.meta
+# - exception: the tile-profile table is our own authored data (descriptor
+#   values keyed by id), not baked game data, so it ships with the code
+!Assets/Resources/MapData/tile_profile.json
 # - personal project notes
 CLAUDE.md
 PHASE7-STUDY.md

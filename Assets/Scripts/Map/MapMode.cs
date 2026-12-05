@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.XR;
 using PokemonYellowMR.Emulator;
 using PokemonYellowMR.Inputs;
+using PokemonYellowMR.Map.Profile;
 
 namespace PokemonYellowMR.Map
 {
@@ -107,6 +108,7 @@ namespace PokemonYellowMR.Map
         Hold _rightHold = new Hold();
         bool _resizing;
         float _heightY;
+        bool _useTileProfile;
         bool _stickAdjusting;
         float _resizeStartDist;
         float _resizeStartScale;
@@ -289,6 +291,7 @@ namespace PokemonYellowMR.Map
         void BuildShell()
         {
             _heightY = PokemonYellowMR.MR.AppSettings.MapHeight;
+            _useTileProfile = PokemonYellowMR.MR.AppSettings.UseTileProfile;
             _root = new GameObject("MapRoot");
             _root.transform.SetParent(transform, false);
 
@@ -965,7 +968,16 @@ namespace PokemonYellowMR.Map
                             float x0 = o.x + (bx * 4 + tx) * t;
                             float z0 = o.y + (by * 4 + ty) * t;
                             x0 = -x0 - t; // mirror X: (east,up,south) is left-handed; no rotation fits it
-                            bool isWater = ts.water && (tile == MapData.WaterTile || shore.Contains(tile));
+                            bool isWater;
+                            if (_useTileProfile)
+                            {
+                                TintKind tint = TileProfile.ForTile(ts.id, tile).Tint;
+                                isWater = ts.water && (tint == TintKind.Water || tint == TintKind.Shore);
+                            }
+                            else
+                            {
+                                isWater = ts.water && (tile == MapData.WaterTile || shore.Contains(tile));
+                            }
                             float yTop = (isWater ? WaterTopBlocks : GroundSlabBlocks) * BaseBlock;
                             FloorQuad(verts, uvs, tris, x0, z0, t, t, yTop, u0, v0, u1, v1);
                         }
@@ -1022,8 +1034,17 @@ namespace PokemonYellowMR.Map
                         {
                             for (int tx = 0; tx < 4; tx++)
                             {
-                                if (bst[b * 16 + ty * 4 + tx] != ts.grass)
-                                    continue;
+                                if (_useTileProfile)
+                                {
+                                    if (TileProfile.ForTile(ts.id, bst[b * 16 + ty * 4 + tx]).Geo
+                                        != GeoKind.Tuft)
+                                        continue;
+                                }
+                                else
+                                {
+                                    if (bst[b * 16 + ty * 4 + tx] != ts.grass)
+                                        continue;
+                                }
                                 int bl = bst[b * 16 + ((ty / 2) * 2 + 1) * 4 + (tx / 2) * 2];
                                 if (!walk.Contains(bl))
                                     continue;
@@ -1272,15 +1293,74 @@ namespace PokemonYellowMR.Map
                                             inset = TileSize * 0.25f;
                                     }
                                     float cheh = sh * BaseBlock / 32f;
+                                    // 3A/3B: one per-tile descriptor consult for
+                                    // this box; the design keys walls per tile
+                                    // through ForTile. A Fixed descriptor's
+                                    // HeightBlocks replaces BOTH height sources
+                                    // above: the low-obstacle override (3A's
+                                    // wire) and the SolidHeightPx cell height --
+                                    // the cell's four boxes are emitted per tile
+                                    // in this loop, so each box takes its own
+                                    // tile's height (review decision, Dec 5;
+                                    // CHANGELOG-3A 3.3 left the choice open).
+                                    // Contextual (the default) and switch-off
+                                    // leave cheh bit-for-bit the original value.
+                                    TileDescriptor prof = null;
+                                    if (_useTileProfile)
+                                    {
+                                        prof = TileProfile.ForTile(ts.id, tile);
+                                        if (prof != null && prof.HeightMode == HeightMode.Fixed)
+                                        {
+                                            // Blocks -> px via the file's own
+                                            // WorldPixelLocal, then the same px ->
+                                            // world conversion as the line above.
+                                            float fixedPx = prof.HeightBlocks * BaseBlock / WorldPixelLocal;
+                                            cheh = fixedPx * BaseBlock / 32f;
+                                        }
+                                    }
                                     float u0, v0, u1, v1;
                                     BlockTileUv(b, (ccy * 2 + ty) * 4 + ccx * 2 + tx, aw, ah,
                                         out u0, out v0, out u1, out v1);
                                     float x0 = o.x + gtx * TileSize;
                                     float z0 = o.y + gty * TileSize;
                                     x0 = -x0 - TileSize;
-                                    SolidBox(verts, uvs, colors, tris, x0 + inset, z0 + inset,
-                                        TileSize - 2f * inset, TileSize - 2f * inset,
-                                        0f, cheh, u0, v0, u1, v1);
+                                    float bx0 = x0 + inset, bz0 = z0 + inset;
+                                    float bw = TileSize - 2f * inset, bd = TileSize - 2f * inset;
+                                    float by0 = 0f, by1 = cheh;
+                                    bool cylinder = false;
+                                    if (prof != null)
+                                    {
+                                        // 3B geometry; every field is neutral
+                                        // by default, so an unauthored tile
+                                        // reaches SolidBox with the original
+                                        // arguments unchanged. ScaleXZ scales
+                                        // the footprint about the tile centre,
+                                        // OffsetY raises/lowers in blocks,
+                                        // LayerShift offsets depth in blocks,
+                                        // RotY turns the tile texture by
+                                        // quarter turns.
+                                        if (prof.ScaleXZ != 1f)
+                                        {
+                                            float cx = bx0 + bw / 2f, cz = bz0 + bd / 2f;
+                                            bw *= prof.ScaleXZ;
+                                            bd *= prof.ScaleXZ;
+                                            bx0 = cx - bw / 2f;
+                                            bz0 = cz - bd / 2f;
+                                        }
+                                        float oy = prof.OffsetY * BaseBlock;
+                                        by0 += oy;
+                                        by1 += oy;
+                                        bz0 += prof.LayerShift * BaseBlock;
+                                        if (prof.RotY != 0)
+                                            RotateTileUv(prof.RotY, ref u0, ref v0, ref u1, ref v1);
+                                        cylinder = prof.Geo == GeoKind.Cylinder;
+                                    }
+                                    if (cylinder)
+                                        SolidCylinder(verts, uvs, colors, tris, bx0, bz0, bw, bd,
+                                            by0, by1, u0, v0, u1, v1);
+                                    else
+                                        SolidBox(verts, uvs, colors, tris, bx0, bz0, bw, bd,
+                                            by0, by1, u0, v0, u1, v1);
                                 }
                             }
                         }
@@ -1361,6 +1441,83 @@ namespace PokemonYellowMR.Map
             SolidQuad(verts, uvs, colors, tris, sideN, u0, v0, u1, v1,
                 new Vector3(x1, ym, z0), new Vector3(x0, ym, z0),
                 new Vector3(x0, y1, z0), new Vector3(x1, y1, z0));
+        }
+
+        // 3B: rotate a tile's uv rect by quarter turns (descriptor RotY).
+        // One turn transposes the rect (the u and v ranges swap) with one
+        // axis flipped, so the texture turns instead of mirroring; two
+        // turns swap both ranges.
+        static void RotateTileUv(int rotY, ref float u0, ref float v0, ref float u1, ref float v1)
+        {
+            int r = ((rotY % 4) + 4) % 4;
+            for (int i = 0; i < r; i++)
+            {
+                float nu0 = v0, nv0 = u1, nu1 = v1, nv1 = u0;
+                u0 = nu0; v0 = nv0; u1 = nu1; v1 = nv1;
+            }
+        }
+
+        // 3B: vertical prism for GeoKind.Cylinder descriptors (boulders,
+        // wells, posts). 12 sides; the top wears the tile's uv rect mapped
+        // across the disc, the sides wear it sliced around the
+        // circumference in the same two stacked bands SolidBox uses, with
+        // the box builder's per-direction shades picked by each segment's
+        // dominant axis.
+        void SolidCylinder(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris,
+            float x0, float z0, float w, float d, float y0, float y1,
+            float u0, float v0, float u1, float v1)
+        {
+            const int Sides = 12;
+            float cx = x0 + w / 2f, cz = z0 + d / 2f;
+            float rx = w / 2f, rz = d / 2f;
+            float ym = (y0 + y1) / 2f;
+            // Top disc: centre + ring, uv mapped from position across the
+            // rect. The fan winds (centre, next, current) so the cross
+            // product of its edges points +Y like the floor quads.
+            int ci = verts.Count;
+            verts.Add(new Vector3(cx, y1, cz));
+            uvs.Add(new Vector2((u0 + u1) / 2f, (v0 + v1) / 2f));
+            colors.Add(ShadeTop);
+            for (int i = 0; i <= Sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / Sides;
+                float px = cx + Mathf.Cos(a) * rx;
+                float pz = cz + Mathf.Sin(a) * rz;
+                verts.Add(new Vector3(px, y1, pz));
+                uvs.Add(new Vector2(
+                    u0 + (px - (cx - rx)) / (2f * rx) * (u1 - u0),
+                    v0 + (pz - (cz - rz)) / (2f * rz) * (v1 - v0)));
+                colors.Add(ShadeTop);
+            }
+            for (int i = 0; i < Sides; i++)
+            {
+                tris.Add(ci);
+                tris.Add(ci + 2 + i);
+                tris.Add(ci + 1 + i);
+            }
+            // Sides: two stacked bands per segment, like SolidBox. The uv
+            // pair is passed (su1, su0) because SolidQuad assigns its u0
+            // to the first corner, which is the segment's a1 end here;
+            // this keeps angle a0 mapped to su0 on every face.
+            for (int i = 0; i < Sides; i++)
+            {
+                float a0 = i * Mathf.PI * 2f / Sides;
+                float a1 = (i + 1) * Mathf.PI * 2f / Sides;
+                Vector3 b0 = new Vector3(cx + Mathf.Cos(a0) * rx, y0, cz + Mathf.Sin(a0) * rz);
+                Vector3 b1 = new Vector3(cx + Mathf.Cos(a1) * rx, y0, cz + Mathf.Sin(a1) * rz);
+                Vector3 m0 = new Vector3(b0.x, ym, b0.z);
+                Vector3 m1 = new Vector3(b1.x, ym, b1.z);
+                Vector3 t0 = new Vector3(b0.x, y1, b0.z);
+                Vector3 t1 = new Vector3(b1.x, y1, b1.z);
+                float su0 = u0 + (u1 - u0) * i / Sides;
+                float su1 = u0 + (u1 - u0) * (i + 1) / Sides;
+                float am = (a0 + a1) / 2f;
+                Color32 shade = Mathf.Abs(Mathf.Cos(am)) >= Mathf.Abs(Mathf.Sin(am))
+                    ? ShadeSide
+                    : (Mathf.Sin(am) > 0f ? ShadeSouth : ShadeNorth);
+                SolidQuad(verts, uvs, colors, tris, shade, su1, v0, su0, v1, b1, b0, m0, m1);
+                SolidQuad(verts, uvs, colors, tris, shade, su1, v0, su0, v1, m1, m0, t0, t1);
+            }
         }
 
         void SolidQuad(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors, List<int> tris, Color32 shade,
@@ -1702,7 +1859,7 @@ namespace PokemonYellowMR.Map
             w = 3f;
             d = 3f;
             _xrSubs.Clear();
-            SubsystemManager.GetInstances(_xrSubs);
+            SubsystemManager.GetSubsystems(_xrSubs);
             foreach (var s in _xrSubs)
             {
                 if (s == null || !s.running)
@@ -1985,10 +2142,17 @@ namespace PokemonYellowMR.Map
 
         void TreeStack(List<Vector3> verts, List<Vector2> uvs, List<Color32> colors,
             List<int> tris, float x0, float z0, float t,
-            float u0, float v0, float u1, float v1, int layers)
+            float u0, float v0, float u1, float v1, int layers,
+            int tilesetId, int blockId)
         {
             float baseY = GroundTopY();
             float h = TreeHeightBlocks * BaseBlock;
+            if (_useTileProfile)
+            {
+                TileDescriptor d = TileProfile.For(tilesetId, blockId);
+                if (d != null && d.Geo == GeoKind.StackedSprite)
+                    h = d.HeightBlocks * BaseBlock;
+            }
             for (int l = 0; l < layers; l++)
             {
                 float y = baseY + (l + 0.5f) / layers * h;
@@ -2045,7 +2209,8 @@ namespace PokemonYellowMR.Map
                             float x0 = o.x + (bx * 4 + tx) * t;
                             float z0 = o.y + (by * 4 + ty) * t;
                             x0 = -x0 - t;
-                            TreeStack(verts, uvs, colors, tris, x0, z0, t, u0, v0, u1, v1, layers);
+                            TreeStack(verts, uvs, colors, tris, x0, z0, t, u0, v0, u1, v1, layers,
+                                ts.id, b);
                         }
                     }
                 }

@@ -26,6 +26,7 @@ namespace PokemonYellowMR.MR
         const string KCore = "pxy_core"; // 1 = gambatte (default), 0 = UnityGB
         const string KDebug = "pxy_debug"; // 1 = on, 0 = off (default)
         const string KMapHeight = "pxy_map_height"; // meters, 0-1.2
+        const string KTileProfile = "pxy_tile_profile"; // 1 = on, 0 = off (default)
         // Diorama placement: its own keys, independent of the window's.
         const string KMapHas = "pxy_map_has";
         const string KMapPos = "pxy_map_pos"; // x,z (height comes from MapHeight)
@@ -173,6 +174,20 @@ namespace PokemonYellowMR.MR
             set
             {
                 PlayerPrefs.SetInt(KDebug, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
+
+        /// <summary>
+        /// Phase 2b: build map categories from the tile profile. Off by
+        /// default, so a switch-off map is the original code path.
+        /// </summary>
+        public static bool UseTileProfile
+        {
+            get => PlayerPrefs.GetInt(KTileProfile, 0) == 1;
+            set
+            {
+                PlayerPrefs.SetInt(KTileProfile, value ? 1 : 0);
                 PlayerPrefs.Save();
             }
         }
